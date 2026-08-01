@@ -63,6 +63,7 @@ class RepositoryFile:
     hunks: tuple[Hunk, ...] = ()
     size_bytes: int | None = None
     is_binary: bool = False
+    content: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +92,29 @@ class Finding:
     severity: FindingSeverity
     evidence: tuple[Evidence, ...]
     status: ReviewStatus = ReviewStatus.PENDING
+    category: str = "general"
+    confidence: float = 0.5
+    impact: str = ""
+    recommendation: str = ""
+    detector: str = ""
+    rule_id: str = ""
+    changed_line: bool = False
+    patch_preview: str | None = None
+
+    @property
+    def evidence_quote(self) -> str:
+        """Return the primary, user-visible source quote for this finding."""
+        return self.evidence[0].excerpt if self.evidence else ""
+
+    @property
+    def path(self) -> str:
+        """Return the primary evidence path for compact review presentation."""
+        return self.evidence[0].path if self.evidence else ""
+
+    @property
+    def line(self) -> int:
+        """Return the primary evidence line for compact review presentation."""
+        return self.evidence[0].line_start if self.evidence else 0
 
 
 @dataclass(frozen=True, slots=True)

@@ -17,6 +17,7 @@ _PYTHON_SUFFIXES = (".py",)
 _JAVASCRIPT_SUFFIXES = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs")
 _PRODUCTION_SUFFIXES = _PYTHON_SUFFIXES + _JAVASCRIPT_SUFFIXES + (".java", ".go", ".rb", ".rs")
 _CONFIG_NAMES = {"pyproject.toml", "package.json", "tsconfig.json", ".eslintrc", ".eslintrc.json"}
+_FRAGMENT_TERMINATOR = re.compile(r"^(?:return|raise|break|continue)(?=$|\s)")
 
 
 @dataclass(frozen=True, slots=True)
@@ -389,10 +390,12 @@ def _fragment_open_findings(file: RepositoryFile, source_lines: dict[int, str]) 
             later_indent = len(later_line) - len(later_line.lstrip())
             if later_indent != indent:
                 continue
+            if _FRAGMENT_TERMINATOR.match(later_line.strip()):
+                break
             try:
                 later_tree = ast.parse(textwrap.dedent(later_line))
             except SyntaxError:
-                continue
+                break
             if any(
                 isinstance(statement, (ast.Return, ast.Raise, ast.Break, ast.Continue))
                 for statement in later_tree.body

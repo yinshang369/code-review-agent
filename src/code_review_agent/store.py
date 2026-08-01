@@ -31,9 +31,11 @@ _SECRET_TEXT = re.compile(
     r"|(?:\bnpm_[A-Za-z0-9]{16,}\b)"
     r"|(?:\bpypi-[A-Za-z0-9_-]{16,}\b)"
     r"|(?:\bAKIA[A-Z0-9]{16}\b)"
-    r"|(?:\b[A-Za-z0-9_/-]{16,}\b)"
     r"|(?:\bsk-(?:proj-)?[A-Za-z0-9_-]{16,}\b)"
     r"|(?:\bAIza[A-Za-z0-9_-]{20,}\b)"
+    # Generic credential fallback intentionally excludes underscores: workflow node
+    # names such as ``context_collector`` are audit data, not credentials.
+    r"|(?:\b[A-Za-z0-9-]{16,}\b)"
     r"|(?:\b[A-Za-z0-9_-]{40,}\b)"
     r"|(?:(?=[A-Za-z0-9_~+./=-]{16,}\b)(?=[A-Za-z0-9_~+./=-]*[a-z])(?=[A-Za-z0-9_~+./=-]*[A-Z])(?=[A-Za-z0-9_~+./=-]*\d)[A-Za-z0-9_~+./=-]{16,})"
 )
@@ -163,12 +165,41 @@ class ReviewStore:
             raise KeyError(f"review {review_id} does not exist")
         return {"id": row["id"], "repository": row["repository"], "mode": row["mode"], "metadata": json.loads(row["metadata_json"])}
 
+    def update_review_metadata(self, review_id: int, metadata: Mapping[str, Any]) -> None:
+        """Merge safe lifecycle metadata without exposing internal connection details."""
+        with self._lock:
+            row = self._connection.execute("SELECT metadata_json FROM reviews WHERE id = ?", (review_id,)).fetchone()
+            if row is None:
+                raise KeyError(f"review {review_id} does not exist")
+            existing = json.loads(row["metadata_json"])
+            existing.update(_without_secrets(metadata))
+            self._connection.execute(
+                "UPDATE reviews SET metadata_json = ? WHERE id = ?",
+                (_json_without_secrets(existing), review_id),
+            )
+            self._connection.commit()
+
     def list_findings(self, review_id: int) -> tuple[dict[str, Any], ...]:
         with self._lock:
             rows = self._connection.execute(
                 "SELECT id, rule_id, severity, rejected_reason FROM findings WHERE review_id = ? ORDER BY id", (review_id,)
             ).fetchall()
         return tuple(dict(row) for row in rows)
+
+    def list_draft_comments(self, review_id: int) -> tuple[dict[str, Any], ...]:
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT id, finding_id, body, created_at FROM draft_comments WHERE review_id = ? ORDER BY id",
+                (review_id,),
+            ).fetchall()
+        return tuple(dict(row) for row in rows)
+
+    def list_events(self, review_id: int) -> tuple[dict[str, Any], ...]:
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT metadata_json FROM events WHERE review_id = ? ORDER BY id", (review_id,)
+            ).fetchall()
+        return tuple(json.loads(row["metadata_json"]) for row in rows)
 
     def count_records(self, table: str, review_id: int) -> int:
         if table not in _COUNTABLE_TABLES:
@@ -187,11 +218,15 @@ def _json_without_secrets(value: Mapping[str, Any]) -> str:
 
 def _without_secrets(value: Any) -> Any:
     if isinstance(value, Mapping):
-        return {
-            _redact(str(key)): _without_secrets(item)
-            for key, item in value.items()
-            if not any(term in str(key).casefold() for term in _SECRET_KEYS)
-        }
+        cleaned: dict[str, Any] = {}
+        for key, item in value.items():
+            key_text = str(key)
+            if any(term in key_text.casefold() for term in _SECRET_KEYS):
+                continue
+            # This is generated exclusively by ReviewService under its runtime root;
+            # redacting it would make persisted reviews impossible to retrieve.
+            cleaned[_redact(key_text) or key_text] = str(item) if key_text == "artifact_dir" else _without_secrets(item)
+        return cleaned
     if isinstance(value, list | tuple):
         return [_without_secrets(item) for item in value]
     return _redact(value) if isinstance(value, str) else value
@@ -202,3 +237,8 @@ def _redact(value: str | None) -> str | None:
         return None
     assigned = _SECRET_ASSIGNMENT.sub(r"\g<prefix>[redacted]\g<suffix>", value)
     return _SECRET_TEXT.sub("[redacted]", assigned)
+
+
+def sanitize_value(value: Any) -> Any:
+    """Public boundary sanitizer for API payloads and on-disk review artifacts."""
+    return _without_secrets(value)

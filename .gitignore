@@ -5,8 +5,9 @@ __pycache__/
 *.py[cod]
 runtime/
 eval_results/evaluation_*.json
+eval_results/*.json
 frontend/node_modules/
 frontend/dist/
 frontend/*.tsbuildinfo
 .superpowers/
-
+task-3-report.md

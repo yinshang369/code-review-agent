@@ -170,3 +170,81 @@ def test_test_gap_requires_an_explicit_available_test_index():
 
     with pytest.raises(ValueError, match="available_test_paths"):
         analyze_files((file,))
+
+
+def test_diff_only_python_fallback_ignores_comments_and_strings_but_keeps_syntax():
+    """Text matching eval in a comment or string would create a fabricated security finding."""
+    from code_review_agent.analyzers import analyze_files
+
+    patch = """diff --git a/src/worker.py b/src/worker.py
+--- a/src/worker.py
++++ b/src/worker.py
+@@ -9,1 +10,4 @@
+ context = 1
++# eval(payload)
++message = 'eval(payload)'
++result = eval(payload)
++except Exception as error:
+"""
+    file = parse_unified_diff(patch)[0]
+
+    findings = analyze_files((file,), available_test_paths=())
+    eval_findings = [finding for finding in findings if finding.rule_id == "PY001"]
+    broad_findings = [finding for finding in findings if finding.rule_id == "PY003"]
+
+    assert [(finding.line, finding.evidence_quote) for finding in eval_findings] == [(13, "result = eval(payload)")]
+    assert [(finding.line, finding.evidence_quote) for finding in broad_findings] == [(14, "except Exception as error:")]
+
+
+def test_diff_only_open_assignment_uses_later_unconditional_close_before_rebind():
+    """Reporting a handle that is deterministically closed in the same hunk is a false positive."""
+    from code_review_agent.analyzers import analyze_files
+
+    patch = """diff --git a/src/files.py b/src/files.py
+--- a/src/files.py
++++ b/src/files.py
+@@ -20,1 +21,2 @@
+ context = 1
++handle = open('safe.txt')
++handle.close()
+"""
+    file = parse_unified_diff(patch)[0]
+
+    findings = analyze_files((file,), available_test_paths=())
+
+    assert not [finding for finding in findings if finding.rule_id == "PY005"]
+
+
+def test_full_source_conditional_close_does_not_prove_handle_is_closed():
+    """A close inside a branch is not an unconditional same-block resource guarantee."""
+    from code_review_agent.analyzers import analyze_files
+
+    file = RepositoryFile(
+        path="src/files.py",
+        content="handle = open('maybe.txt')\nif enabled:\n    handle.close()\n",
+    )
+
+    findings = analyze_files((file,), available_test_paths=())
+
+    assert [(finding.line, finding.rule_id) for finding in findings if finding.rule_id == "PY005"] == [(1, "PY005")]
+
+
+def test_store_redacts_pure_hex_and_lowercase_token_like_strings(tmp_path):
+    """Only entropy-class matching would leave ordinary-looking long credentials in SQLite."""
+    from code_review_agent.store import ReviewStore
+    from code_review_agent.verifier import VerificationResult
+
+    tokens = ("0123456789abcdef0123456789abcdef", "lowercaselongcredentialtoken")
+    finding = Finding(
+        title=tokens[0], message=tokens[1], severity=FindingSeverity.HIGH,
+        evidence=(Evidence("src/app.py", 1, 1, tokens[0]),), category="security", confidence=0.9,
+        impact=tokens[1], recommendation=tokens[0], detector="general_heuristic", rule_id="GEN001",
+        changed_line=True, patch_preview=tokens[1],
+    )
+    store = ReviewStore(tmp_path / "reviews.sqlite")
+    review_id = store.create_review(repository="owner/repo", mode="changeset", metadata={"note": tokens[0]})
+    finding_id = store.save_verification(review_id, VerificationResult((finding,), ()))[0]
+    store.add_draft_comment(review_id, finding_id, " ".join(tokens))
+
+    contents = (tmp_path / "reviews.sqlite").read_bytes().decode("utf-8", "ignore")
+    assert all(token not in contents for token in tokens)

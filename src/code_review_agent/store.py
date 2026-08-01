@@ -31,6 +31,7 @@ _SECRET_TEXT = re.compile(
     r"|(?:\bnpm_[A-Za-z0-9]{16,}\b)"
     r"|(?:\bpypi-[A-Za-z0-9_-]{16,}\b)"
     r"|(?:\bAKIA[A-Z0-9]{16}\b)"
+    r"|(?:\b[A-Za-z0-9_/-]{16,}\b)"
     r"|(?:\bsk-(?:proj-)?[A-Za-z0-9_-]{16,}\b)"
     r"|(?:\bAIza[A-Za-z0-9_-]{20,}\b)"
     r"|(?:\b[A-Za-z0-9_-]{40,}\b)"

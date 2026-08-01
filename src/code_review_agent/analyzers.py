@@ -169,23 +169,33 @@ def _analyze_python(file: RepositoryFile, content: str) -> list[Finding]:
 
 def _analyze_python_fragment(file: RepositoryFile, source_lines: dict[int, str]) -> list[Finding]:
     """Inspect unambiguous hunk additions without inventing a whole-file AST location."""
-    fragment = "\n".join(source_lines.values())
-    try:
-        ast.parse(textwrap.dedent(fragment))
-    except SyntaxError:
-        pass
     findings: list[Finding] = []
     for line_number, line in source_lines.items():
-        if re.search(r"\b(?:eval|exec)\s*\(", line):
-            findings.append(_finding("PY001", file, line_number, line))
-        if re.search(r"\bsubprocess\.\w+\s*\([^\n]*\bshell\s*=\s*True\b", line):
-            findings.append(_finding("PY002", file, line_number, line))
-        if re.match(r"\s*except(?:\s+(?:Exception|BaseException))?\s*:", line):
+        try:
+            tree = ast.parse(textwrap.dedent(line))
+        except SyntaxError:
+            tree = None
+        if tree is not None:
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Call):
+                    name = _call_name(node.func)
+                    if name in {"eval", "exec"}:
+                        findings.append(_finding("PY001", file, line_number, line))
+                    if name.startswith("subprocess.") and any(
+                        keyword.arg == "shell"
+                        and isinstance(keyword.value, ast.Constant)
+                        and keyword.value.value is True
+                        for keyword in node.keywords
+                    ):
+                        findings.append(_finding("PY002", file, line_number, line))
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and any(
+                    isinstance(default, (ast.List, ast.Dict, ast.Set))
+                    for default in (*node.args.defaults, *node.args.kw_defaults)
+                ):
+                    findings.append(_finding("PY004", file, line_number, line))
+        if re.match(r"\s*except(?:\s+(?:Exception|BaseException)(?:\s+as\s+\w+)?)?\s*:", line):
             findings.append(_finding("PY003", file, line_number, line))
-        if re.match(r"\s*(?:async\s+)?def\s+\w+\([^\n]*(?:=\s*(?:\[\]|\{\}|set\(\)))", line):
-            findings.append(_finding("PY004", file, line_number, line))
-        if re.match(r"\s*\w+\s*=\s*open\s*\(", line):
-            findings.append(_finding("PY005", file, line_number, line))
+    findings.extend(_fragment_open_findings(file, source_lines))
     return findings
 
 
@@ -219,6 +229,9 @@ def _scope(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> ast.AST:
 def _has_following_close(
     node: ast.Call, handle: str, tree: ast.AST, parents: dict[ast.AST, ast.AST]
 ) -> bool:
+    assignment = parents.get(node)
+    if not isinstance(assignment, ast.Assign):
+        return False
     scope = _scope(node, parents)
     close_lines = [
         candidate.lineno
@@ -229,6 +242,7 @@ def _has_following_close(
         and isinstance(candidate.func.value, ast.Name)
         and candidate.func.value.id == handle
         and candidate.lineno > node.lineno
+        and candidate.col_offset == assignment.col_offset
     ]
     rebind_lines = [
         candidate.lineno
@@ -237,8 +251,57 @@ def _has_following_close(
         and candidate is not parents.get(node)
         and any(isinstance(target, ast.Name) and target.id == handle for target in candidate.targets)
         and candidate.lineno > node.lineno
+        and candidate.col_offset == assignment.col_offset
     ]
     return any(not any(node.lineno < rebind < close for rebind in rebind_lines) for close in close_lines)
+
+
+def _fragment_open_findings(file: RepositoryFile, source_lines: dict[int, str]) -> list[Finding]:
+    ordered = list(source_lines.items())
+    findings: list[Finding] = []
+    for index, (line_number, line) in enumerate(ordered):
+        try:
+            tree = ast.parse(textwrap.dedent(line))
+        except SyntaxError:
+            continue
+        assignment = next((node for node in ast.walk(tree) if isinstance(node, ast.Assign)), None)
+        if (
+            assignment is None
+            or len(assignment.targets) != 1
+            or not isinstance(assignment.targets[0], ast.Name)
+            or not isinstance(assignment.value, ast.Call)
+            or _call_name(assignment.value.func) != "open"
+        ):
+            continue
+        handle = assignment.targets[0].id
+        indent = len(line) - len(line.lstrip())
+        closed = False
+        for _, later_line in ordered[index + 1 :]:
+            later_indent = len(later_line) - len(later_line.lstrip())
+            if later_indent != indent:
+                continue
+            try:
+                later_tree = ast.parse(textwrap.dedent(later_line))
+            except SyntaxError:
+                continue
+            later_assignment = next((node for node in ast.walk(later_tree) if isinstance(node, ast.Assign)), None)
+            if later_assignment is not None and any(
+                isinstance(target, ast.Name) and target.id == handle for target in later_assignment.targets
+            ):
+                break
+            if any(
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "close"
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == handle
+                for node in ast.walk(later_tree)
+            ):
+                closed = True
+                break
+        if not closed:
+            findings.append(_finding("PY005", file, line_number, line))
+    return findings
 
 
 def _analyze_javascript(file: RepositoryFile, source_lines: dict[int, str]) -> list[Finding]:

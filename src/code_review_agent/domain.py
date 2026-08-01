@@ -16,6 +16,13 @@ class ReviewMode(str, Enum):
     COMBINED = "combined"
 
 
+class ReviewFocus(str, Enum):
+    CORRECTNESS = "correctness"
+    SECURITY = "security"
+    MAINTAINABILITY = "maintainability"
+    TESTING = "testing"
+
+
 class ReviewStatus(str, Enum):
     PENDING = "pending"
     IN_PROGRESS = "in_progress"
@@ -122,6 +129,7 @@ class Finding:
 @dataclass(frozen=True, slots=True)
 class ReviewScope:
     mode: ReviewMode
+    focus_categories: tuple[ReviewFocus, ...] = tuple(ReviewFocus)
     include_paths: tuple[str, ...] = ()
     exclude_paths: tuple[str, ...] = ()
 

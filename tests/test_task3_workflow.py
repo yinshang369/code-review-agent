@@ -88,6 +88,25 @@ def test_review_result_serializes_finding_evidence_and_remediation_for_workbench
     assert result["risk_files"] == ["src/app.py"]
 
 
+def test_review_focus_and_bounded_sanitized_diff_preview(review_repository: Path, tmp_path: Path):
+    """An excluded category or raw credential in a rendered diff would make the workbench unsafe or misleading."""
+    secret = "ghp_abcdefghijklmnopqrstuvwxyz1234567890"
+    (review_repository / "src" / "app.py").write_text(
+        f"token = '{secret}'\nvalue = eval(user_input)\n", encoding="utf-8"
+    )
+    result = _service(tmp_path, review_repository.parent).create_review(
+        {"kind": "local", "path": str(review_repository)},
+        mode=ReviewMode.CHANGESET,
+        focus_categories=("security",),
+    )
+
+    assert result["focus_categories"] == ["security"]
+    assert {item["category"] for item in result["findings"]} == {"security"}
+    assert result["diff_preview"]["files"][0]["path"] == "src/app.py"
+    assert secret not in json.dumps(result["diff_preview"])
+    assert "[redacted]" in json.dumps(result["diff_preview"])
+
+
 def test_api_exposes_review_sse_lookup_and_422_404_contracts(review_repository: Path, tmp_path: Path):
     """Changing the declared API shape would break a client or hide stream progress."""
     from code_review_agent.api import create_app

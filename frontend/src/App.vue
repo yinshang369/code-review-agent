@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 
 import { reviewApi, type ReviewMode, type ReviewRequest, type ReviewResult, type SourceKind, type TraceEvent } from './api-client'
-import { filterFindings, summarizeFindings, type Finding, type Severity } from './review-utils'
+import { allFocus, filterFindings, normalizeFocus, summarizeFindings, type Finding, type ReviewFocus, type Severity } from './review-utils'
 
 const stages = ['scope_planner', 'context_collector', 'correctness', 'security', 'maintainability', 'testing', 'verifier', 'reporter']
 const tabs = ['Summary', 'Diff preview', 'Findings', 'Verifier rejected', 'Maintenance debt', 'Draft comments', 'Trace', 'Evaluation'] as const
@@ -23,6 +23,7 @@ const copyStatus = ref('')
 const severity = ref<Severity | 'all'>('all')
 const category = ref('all')
 const minimumConfidence = ref(0)
+const focusCategories = ref<ReviewFocus[]>([...allFocus])
 
 const findings = computed(() => review.value?.findings ?? [])
 const summary = computed(() => summarizeFindings(findings.value))
@@ -56,6 +57,7 @@ async function startReview() {
     base_ref: sourceKind.value === 'local' && baseRef.value.trim() ? baseRef.value.trim() : undefined,
     head_ref: sourceKind.value === 'local' && headRef.value.trim() ? headRef.value.trim() : undefined,
     uncommitted: uncommitted.value,
+    focus_categories: normalizeFocus(focusCategories.value),
   }
   try {
     if (sourceKind.value === 'local') await reviewApi.validateLocal(value)
@@ -75,14 +77,22 @@ async function copyDraft() {
     if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(markdown.value)
     else {
       const area = document.createElement('textarea'); area.value = markdown.value; document.body.append(area); area.select()
-      document.execCommand('copy'); area.remove()
+      const copied = document.execCommand('copy'); area.remove()
+      if (!copied) throw new Error('The browser did not grant clipboard access.')
     }
     copyStatus.value = 'Markdown copied.'
   } catch { copyStatus.value = 'Copy was blocked. Select the text and copy it manually.' }
 }
 
 function metric(value: number | null | undefined, suffix = ''): string { return value == null ? 'TODO' : `${typeof value === 'number' ? value.toFixed(value % 1 ? 2 : 0) : value}${suffix}` }
-function findingEvidence(finding: Finding): string { return finding.evidence?.[0]?.excerpt ?? 'No source excerpt was returned.' }
+function findingEvidence(finding: Finding): string { return finding.evidence?.map((item) => `${item.path}:${item.line_start}\n${item.excerpt}`).join('\n\n') ?? 'No source excerpt was returned.' }
+function onTabKeydown(event: KeyboardEvent, index: number) {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+  event.preventDefault()
+  const next = (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length
+  activeTab.value = tabs[next]
+  document.getElementById(`review-tab-${next}`)?.focus()
+}
 </script>
 
 <template>
@@ -107,6 +117,7 @@ function findingEvidence(finding: Finding): string { return finding.evidence?.[0
         <label v-if="sourceKind === 'local'">Base ref<input v-model="baseRef" placeholder="main"></label>
         <label v-if="sourceKind === 'local'">Head ref<input v-model="headRef" placeholder="HEAD"></label>
         <label v-if="sourceKind === 'local'" class="check"><input v-model="uncommitted" type="checkbox"> Include uncommitted work</label>
+        <fieldset class="wide focus-controls"><legend>Review focus</legend><label v-for="item in allFocus" :key="item" class="check"><input v-model="focusCategories" type="checkbox" :value="item"> {{ item }}</label></fieldset>
         <div class="actions"><button class="primary" :disabled="loading" @click="startReview">{{ loading ? 'Reviewing…' : 'Start review' }}</button></div>
       </div>
       <p v-if="error" class="error-box" role="alert">{{ error }}</p>
@@ -119,15 +130,15 @@ function findingEvidence(finding: Finding): string { return finding.evidence?.[0
         <article class="metric"><strong>{{ summary.total }}</strong><span>accepted findings</span></article>
         <article class="metric"><strong>{{ review.reviewed_file_count ?? summary.files }}</strong><span>reviewed files</span></article>
         <article class="metric"><strong>{{ review.diff_line_count ?? summary.changedLines }}</strong><span>diff lines</span></article>
-        <article class="metric"><strong>{{ review.risk_files?.length ?? 0 }}</strong><span>high-risk files</span></article>
+        <article class="metric"><strong>{{ review.risk_files?.length ?? 0 }}</strong><span>high-risk files<br><small>{{ review.risk_files?.join(', ') || 'None' }}</small></span></article>
         <article class="metric"><strong>{{ summary.severityCounts.critical + summary.severityCounts.high }}</strong><span>critical / high findings</span></article>
         <article class="metric"><strong>{{ metric(review.metrics?.mean_latency_ms, ' ms') }}</strong><span>latency · {{ metric(review.metrics?.token_use, ' tokens') }} · {{ metric(review.metrics?.cny_estimate, ' CNY') }}</span></article>
       </section>
 
-      <nav class="tabs" aria-label="Review views"><button v-for="tab in tabs" :key="tab" class="tab" :aria-selected="activeTab === tab" @click="activeTab = tab">{{ tab }}</button></nav>
-      <section class="view">
+      <nav class="tabs" role="tablist" aria-label="Review views"><button v-for="(tab, index) in tabs" :id="`review-tab-${index}`" :key="tab" class="tab" role="tab" :aria-controls="`review-panel-${index}`" :tabindex="activeTab === tab ? 0 : -1" :aria-selected="activeTab === tab" @keydown="onTabKeydown($event, index)" @click="activeTab = tab">{{ tab }}</button></nav>
+      <section :id="`review-panel-${tabs.indexOf(activeTab)}`" class="view" role="tabpanel" :aria-labelledby="`review-tab-${tabs.indexOf(activeTab)}`">
         <div v-if="activeTab === 'Summary'"><h2>{{ review.repository }}</h2><p>{{ review.summary || 'The review completed without a narrative summary.' }}</p><div class="detail-grid"><p v-for="(count, label) in summary.severityCounts" :key="label"><strong>{{ label }}</strong><br>{{ count }} finding(s)</p></div></div>
-        <div v-else-if="activeTab === 'Diff preview'"><h2>Evidence excerpts</h2><article v-for="finding in findings" :key="`${finding.rule_id}-${finding.path}-${finding.line}`" class="finding-card"><strong>{{ finding.path }}:{{ finding.line }}</strong><pre class="evidence">{{ findingEvidence(finding) }}</pre><pre v-if="finding.patch_preview" class="evidence">{{ finding.patch_preview }}</pre></article><p v-if="!findings.length" class="empty">No changed-line evidence is available for this review.</p></div>
+        <div v-else-if="activeTab === 'Diff preview'"><h2>Changed files</h2><article v-for="file in review.diff_preview?.files ?? []" :key="file.path" class="finding-card"><strong>{{ file.path }}</strong><pre class="evidence">{{ file.patch || 'No textual patch was returned for this file.' }}</pre></article><p v-if="review.diff_preview?.truncated" class="muted">Preview was bounded to keep the workbench responsive.</p><p v-if="!(review.diff_preview?.files.length)" class="empty">No changed files are available for preview.</p></div>
         <div v-else-if="activeTab === 'Findings'" class="finding-layout"><aside class="filters"><h2>Filters</h2><label>Severity<select v-model="severity"><option value="all">All severities</option><option v-for="level in ['critical','high','medium','low','info']" :key="level" :value="level">{{ level }}</option></select></label><label>Category<select v-model="category"><option value="all">All categories</option><option v-for="item in categories" :key="item" :value="item">{{ item }}</option></select></label><label>Minimum confidence <input v-model.number="minimumConfidence" min="0" max="1" step="0.05" type="range"><span>{{ Math.round(minimumConfidence * 100) }}%</span></label></aside><div><article v-for="finding in visibleFindings" :key="`${finding.rule_id}-${finding.path}-${finding.line}`" class="finding-card" :class="`severity-${finding.severity}`"><div class="card-head"><div><span class="badge">{{ finding.severity }}</span><h3>{{ finding.title }}</h3></div><span class="location">{{ finding.path }}:{{ finding.line }}</span></div><p>{{ finding.message }}</p><pre class="evidence">{{ findingEvidence(finding) }}</pre><div class="detail-grid"><p><strong>Impact</strong><br>{{ finding.impact || 'TODO' }}</p><p><strong>Recommendation</strong><br>{{ finding.recommendation || 'TODO' }}</p><p><strong>Detector / rule</strong><br>{{ finding.detector || 'unknown' }} · {{ finding.rule_id || 'TODO' }}</p><p><strong>Confidence</strong><br>{{ Math.round(finding.confidence * 100) }}% · {{ finding.changed_line ? 'Changed line' : 'Context line' }}</p></div><pre v-if="finding.patch_preview" class="evidence">{{ finding.patch_preview }}</pre></article><p v-if="!visibleFindings.length" class="empty">No findings match these filters.</p></div></div>
         <div v-else-if="activeTab === 'Verifier rejected'"><h2>Rejected candidates</h2><article v-for="item in review.rejected ?? []" :key="`${item.finding.rule_id}-${item.finding.path}-${item.reason}`" class="finding-card"><strong>{{ item.finding.title }}</strong><p>{{ item.reason }}</p></article><p v-if="!(review.rejected?.length)" class="empty">The verifier did not reject any candidates.</p></div>
         <div v-else-if="activeTab === 'Maintenance debt'"><h2>Maintenance debt</h2><p>{{ review.maintenance_debt ?? 0 }} maintainability finding(s) were accepted.</p><article v-for="finding in findings.filter(item => item.category === 'maintainability')" :key="finding.rule_id + finding.path" class="finding-card"><strong>{{ finding.title }}</strong><p>{{ finding.recommendation }}</p></article></div>

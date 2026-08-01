@@ -11,7 +11,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from .domain import ReviewMode
+from .domain import ReviewFocus, ReviewMode
 from .evaluation import run_evaluation
 from .service import ReviewService
 from .settings import Settings
@@ -33,6 +33,7 @@ class _ReviewPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
     source: Annotated[_LocalSource | _GitHubSource, Field(discriminator="kind")]
     mode: ReviewMode = ReviewMode.CHANGESET
+    focus_categories: tuple[ReviewFocus, ...] = tuple(ReviewFocus)
     base_ref: str | None = None
     head_ref: str | None = None
     uncommitted: bool = True
@@ -55,13 +56,13 @@ def create_app(service: ReviewService | None = None) -> FastAPI:
     def reviews(payload: _ReviewPayload) -> dict:
         return review_service.create_review(
             payload.source.model_dump(), mode=payload.mode, base_ref=payload.base_ref,
-            head_ref=payload.head_ref, uncommitted=payload.uncommitted,
+            head_ref=payload.head_ref, uncommitted=payload.uncommitted, focus_categories=payload.focus_categories,
         )
 
     @application.post("/reviews/stream")
     def review_stream(payload: _ReviewPayload) -> StreamingResponse:
         def event_source():
-            for name, event in review_service.stream_review(payload.source.model_dump(), mode=payload.mode, base_ref=payload.base_ref, head_ref=payload.head_ref, uncommitted=payload.uncommitted):
+            for name, event in review_service.stream_review(payload.source.model_dump(), mode=payload.mode, base_ref=payload.base_ref, head_ref=payload.head_ref, uncommitted=payload.uncommitted, focus_categories=payload.focus_categories):
                 yield f"event: {name}\ndata: {json.dumps(event, separators=(',', ':'))}\n\n"
                 if name == "result":
                     return

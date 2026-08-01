@@ -18,6 +18,10 @@ _JAVASCRIPT_SUFFIXES = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs")
 _PRODUCTION_SUFFIXES = _PYTHON_SUFFIXES + _JAVASCRIPT_SUFFIXES + (".java", ".go", ".rb", ".rs")
 _CONFIG_NAMES = {"pyproject.toml", "package.json", "tsconfig.json", ".eslintrc", ".eslintrc.json"}
 _FRAGMENT_TERMINATOR = re.compile(r"^(?:return|raise|break|continue)(?=$|\s)")
+_FOCUS_BY_CATEGORY = {
+    "reliability": "correctness", "configuration": "correctness", "llm_supplement": "correctness",
+    "security": "security", "maintainability": "maintainability", "testing": "testing",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,7 +59,7 @@ _RULES = {
 
 def analyze_files(
     files: Iterable[RepositoryFile], *, available_test_paths: Iterable[str] | None = None,
-    test_index_complete: bool = True,
+    test_index_complete: bool = True, focus_categories: Iterable[str] = ("correctness", "security", "maintainability", "testing"),
 ) -> tuple[Finding, ...]:
     """Analyze supplied text only; no repository files are opened or executed."""
     materialized = tuple(files)
@@ -75,7 +79,8 @@ def analyze_files(
         findings.extend(_analyze_general(file, source_lines))
     if test_index_complete:
         findings.extend(_analyze_test_gaps(materialized, available_test_paths))
-    return tuple(findings)
+    selected = set(focus_categories) or {"correctness", "security", "maintainability", "testing"}
+    return tuple(item for item in findings if _FOCUS_BY_CATEGORY.get(item.category) in selected)
 
 
 def _content(file: RepositoryFile) -> str:

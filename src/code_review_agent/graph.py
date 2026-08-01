@@ -22,6 +22,7 @@ class _WorkflowState(TypedDict, total=False):
     snapshot: RepositorySnapshot
     available_test_paths: tuple[str, ...]
     test_index_complete: bool
+    focus_categories: tuple[str, ...]
     candidates: tuple[Finding, ...]
     specialist_findings: tuple[Finding, ...]
     verification: VerificationResult
@@ -73,6 +74,7 @@ class ReviewGraph:
         *,
         available_test_paths: Iterable[str],
         test_index_complete: bool = True,
+        focus_categories: Iterable[str] = ("correctness", "security", "maintainability", "testing"),
         on_event: TraceCallback | None = None,
     ) -> GraphRun:
         trace: list[dict[str, Any]] = []
@@ -80,6 +82,7 @@ class ReviewGraph:
             "snapshot": snapshot,
             "available_test_paths": tuple(sorted(set(available_test_paths))),
             "test_index_complete": test_index_complete,
+            "focus_categories": tuple(focus_categories) or ("correctness", "security", "maintainability", "testing"),
             "specialist_findings": (),
             "trace": trace,
             "callback": on_event,
@@ -104,6 +107,7 @@ class ReviewGraph:
             state["snapshot"].files,
             available_test_paths=state["available_test_paths"],
             test_index_complete=state["test_index_complete"],
+            focus_categories=state["focus_categories"],
         )
         if self._supplemental_reviewer is not None:
             # Online suggestions are candidates only; the deterministic verifier retains final authority.
@@ -113,7 +117,7 @@ class ReviewGraph:
 
     def _specialist(self, name: str, categories: set[str]) -> Callable[[_WorkflowState], dict[str, Any]]:
         def node(state: _WorkflowState) -> dict[str, Any]:
-            selected = tuple(item for item in state.get("candidates", ()) if item.category in categories)
+            selected = tuple(item for item in state.get("candidates", ()) if name in state["focus_categories"] and item.category in categories)
             combined = state.get("specialist_findings", ()) + selected
             self._emit(state, name, "completed", finding_count=len(selected))
             return {"specialist_findings": combined}

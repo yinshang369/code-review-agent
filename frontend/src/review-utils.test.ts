@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 
 import {
   filterFindings,
+  createSseChunkParser,
+  normalizeFocus,
   parseSseChunks,
   summarizeFindings,
   type Finding,
@@ -51,6 +53,13 @@ describe('filterFindings', () => {
   })
 })
 
+describe('normalizeFocus', () => {
+  it('keeps supported focus areas and restores every area when none is selected', () => {
+    expect(normalizeFocus(['security', 'unknown'])).toEqual(['security'])
+    expect(normalizeFocus([])).toEqual(['correctness', 'security', 'maintainability', 'testing'])
+  })
+})
+
 describe('parseSseChunks', () => {
   it('buffers split frames and returns backend error frames', () => {
     const frames = parseSseChunks([
@@ -63,5 +72,16 @@ describe('parseSseChunks', () => {
       { event: 'progress', data: { sequence: 1, status: 'in_progress' } },
       { event: 'error', data: { detail: 'repository unavailable' } },
     ])
+  })
+})
+
+describe('createSseChunkParser', () => {
+  it('emits a completed frame exactly once as chunks arrive', () => {
+    const parser = createSseChunkParser()
+    expect(parser.push('event: progress\ndata: {"sequence":1')).toEqual([])
+    expect(parser.push('}\n\n')).toEqual([
+      { event: 'progress', data: { sequence: 1 } },
+    ])
+    expect(parser.push('')).toEqual([])
   })
 })

@@ -1,4 +1,6 @@
 export type Severity = 'critical' | 'high' | 'medium' | 'low' | 'info'
+export type ReviewFocus = 'correctness' | 'security' | 'maintainability' | 'testing'
+export const allFocus: ReviewFocus[] = ['correctness', 'security', 'maintainability', 'testing']
 
 export interface Finding {
   title: string
@@ -35,6 +37,10 @@ export interface SseFrame {
   data: Record<string, unknown>
 }
 
+export interface SseChunkParser {
+  push(chunk: string): SseFrame[]
+}
+
 const severities: Severity[] = ['critical', 'high', 'medium', 'low', 'info']
 
 export function summarizeFindings(findings: Finding[]): FindingSummary {
@@ -57,27 +63,39 @@ export function filterFindings(findings: Finding[], filters: FindingFilters): Fi
   )
 }
 
+export function normalizeFocus(values: string[]): ReviewFocus[] {
+  const selected = allFocus.filter((item) => values.includes(item))
+  return selected.length ? selected : [...allFocus]
+}
+
 /** Decode complete SSE frames from arbitrary network chunks. */
 export function parseSseChunks(chunks: string[]): SseFrame[] {
-  const frames: SseFrame[] = []
+  const parser = createSseChunkParser()
+  return chunks.flatMap((chunk) => parser.push(chunk))
+}
+
+export function createSseChunkParser(): SseChunkParser {
   let buffer = ''
-  for (const chunk of chunks) {
-    buffer += chunk
-    const parts = buffer.split(/\r?\n\r?\n/)
-    buffer = parts.pop() ?? ''
-    for (const part of parts) {
-      const event = part.match(/^event:\s*(.+)$/m)?.[1]?.trim() ?? 'message'
-      const dataLine = part.match(/^data:\s*(.+)$/m)?.[1]
-      if (!dataLine) continue
-      try {
-        const data: unknown = JSON.parse(dataLine)
-        if (data && typeof data === 'object' && !Array.isArray(data)) frames.push({ event, data: data as Record<string, unknown> })
-      } catch {
-        frames.push({ event: 'error', data: { detail: 'The review service returned an unreadable progress event.' } })
+  return {
+    push(chunk: string): SseFrame[] {
+      const frames: SseFrame[] = []
+      buffer += chunk
+      const parts = buffer.split(/\r?\n\r?\n/)
+      buffer = parts.pop() ?? ''
+      for (const part of parts) {
+        const event = part.match(/^event:\s*(.+)$/m)?.[1]?.trim() ?? 'message'
+        const dataLine = part.match(/^data:\s*(.+)$/m)?.[1]
+        if (!dataLine) continue
+        try {
+          const data: unknown = JSON.parse(dataLine)
+          if (data && typeof data === 'object' && !Array.isArray(data)) frames.push({ event, data: data as Record<string, unknown> })
+        } catch {
+          frames.push({ event: 'error', data: { detail: 'The review service returned an unreadable progress event.' } })
+        }
       }
-    }
+      return frames
+    },
   }
-  return frames
 }
 
 export function isSeverity(value: string): value is Severity {

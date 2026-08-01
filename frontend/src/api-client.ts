@@ -1,4 +1,4 @@
-import { parseSseChunks, type Finding, type Severity } from './review-utils'
+import { createSseChunkParser, type Finding, type ReviewFocus, type Severity } from './review-utils'
 
 export type ReviewMode = 'changeset' | 'maintenance' | 'combined'
 export type SourceKind = 'local' | 'github'
@@ -10,6 +10,7 @@ export interface ReviewRequest {
   base_ref?: string
   head_ref?: string
   uncommitted: boolean
+  focus_categories: ReviewFocus[]
 }
 
 export interface TraceEvent {
@@ -41,6 +42,7 @@ export interface ReviewResult {
   reviewed_file_count?: number
   diff_line_count?: number
   risk_files?: string[]
+  diff_preview?: { files: { path: string; patch: string }[]; truncated: boolean }
   findings: Finding[]
   rejected?: { finding: Finding; reason: string }[]
   draft_comments?: DraftComment[]
@@ -97,20 +99,22 @@ export const reviewApi = {
     if (!response.body) throw new Error('The review service did not provide a stream.')
     const reader = response.body.getReader()
     const decoder = new TextDecoder()
-    let source = ''
-    let delivered = 0
+    const parser = createSseChunkParser()
     let terminal: ReviewResult | undefined
     while (true) {
       const { value, done } = await reader.read()
       if (done) break
-      source += decoder.decode(value, { stream: true })
-      const frames = parseSseChunks([source])
-      for (const frame of frames.slice(delivered)) {
+      const frames = parser.push(decoder.decode(value, { stream: true }))
+      for (const frame of frames) {
         if (frame.event === 'progress') handlers.onProgress(frame.data as TraceEvent)
         if (frame.event === 'error') handlers.onError(errorMessage(frame.data))
         if (frame.event === 'result') terminal = frame.data as unknown as ReviewResult
       }
-      delivered = frames.length
+    }
+    for (const frame of parser.push(decoder.decode())) {
+      if (frame.event === 'progress') handlers.onProgress(frame.data as TraceEvent)
+      if (frame.event === 'error') handlers.onError(errorMessage(frame.data))
+      if (frame.event === 'result') terminal = frame.data as unknown as ReviewResult
     }
     if (!terminal) throw new Error('The review stream ended before a final result was sent.')
     if (terminal.status === 'failed') throw new Error(terminal.error ?? 'Review failed.')

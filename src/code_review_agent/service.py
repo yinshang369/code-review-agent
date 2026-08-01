@@ -12,7 +12,7 @@ from typing import Any, Callable, Mapping
 
 import httpx
 
-from .domain import Finding, LocalSource, RepositoryFile, ReviewMode
+from .domain import Finding, LocalSource, RepositoryFile, ReviewFocus, ReviewMode
 from .graph import ReviewGraph
 from .metrics import calculate_metrics
 from .providers import GitHubProvider, LocalGitProvider
@@ -24,6 +24,10 @@ from .store import ReviewStore, sanitize_value
 
 class ReviewRequestError(ValueError):
     """A source request is malformed or cannot be reviewed safely."""
+
+
+_DEFAULT_FOCUS = tuple(item.value for item in ReviewFocus)
+_MAX_DIFF_PREVIEW_CHARS = 120_000
 
 
 class ReviewService:
@@ -49,9 +53,11 @@ class ReviewService:
         base_ref: str | None = None,
         head_ref: str | None = None,
         uncommitted: bool = True,
+        focus_categories: tuple[ReviewFocus | str, ...] = _DEFAULT_FOCUS,
         on_event: Callable[[dict[str, Any]], None] | None = None,
     ) -> dict[str, Any]:
         mode = ReviewMode(mode)
+        focus_categories = _normalize_focus(focus_categories)
         source_data = dict(source)
         repository = str(source_data.get("path") or source_data.get("url") or "unknown")
         review_id = self.store.create_review(repository=repository, mode=mode.value, metadata={"status": "in_progress"})
@@ -75,6 +81,7 @@ class ReviewService:
                 snapshot,
                 available_test_paths=available_test_paths,
                 test_index_complete=test_index_complete,
+                focus_categories=focus_categories,
                 on_event=persist_event,
             )
             finding_ids = self.store.save_verification(review_id, run.verification)
@@ -103,8 +110,10 @@ class ReviewService:
                 "artifact_dir": str(artifact_dir),
                 "available_test_paths": list(available_test_paths),
                 "test_index_complete": test_index_complete,
+                "focus_categories": list(focus_categories),
                 "reviewed_file_count": len(snapshot.files),
                 "diff_line_count": sum(len(hunk.added_lines) for file in snapshot.files for hunk in file.hunks),
+                "diff_preview": _bounded_diff_preview(snapshot.files),
                 "summary": run.summary,
                 "severity_counts": dict(sorted(severity_counts.items())),
                 "risk_counts": risk_counts,
@@ -260,6 +269,32 @@ def _finding_dict(finding: Finding) -> dict[str, Any]:
         ],
         "patch_preview": finding.patch_preview,
     }
+
+
+def _normalize_focus(values: tuple[ReviewFocus | str, ...]) -> tuple[str, ...]:
+    selected = tuple(dict.fromkeys(str(item.value if isinstance(item, ReviewFocus) else item) for item in values))
+    if not selected:
+        return _DEFAULT_FOCUS
+    if unknown := set(selected) - set(_DEFAULT_FOCUS):
+        raise ReviewRequestError(f"unknown focus categories: {', '.join(sorted(unknown))}")
+    return selected
+
+
+def _bounded_diff_preview(files: tuple[RepositoryFile, ...]) -> dict[str, Any]:
+    remaining = _MAX_DIFF_PREVIEW_CHARS
+    preview: list[dict[str, str]] = []
+    truncated = False
+    for file in files:
+        if remaining <= 0:
+            truncated = True
+            break
+        patch = file.patch
+        if len(patch) > remaining:
+            patch = patch[:remaining] + "\n… [diff preview truncated]\n"
+            truncated = True
+        preview.append({"path": file.path, "patch": patch})
+        remaining -= len(patch)
+    return {"files": preview, "truncated": truncated}
 
 
 def _is_test_path(path: str) -> bool:

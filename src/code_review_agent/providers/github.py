@@ -47,8 +47,14 @@ class GitHubProvider:
         metadata = self._get_json(prefix)
         base = _nested_string(metadata, "base", "sha")
         head = _nested_string(metadata, "head", "sha")
-        blob_sizes = self._head_blob_sizes(source.owner, source.repository, head)
+        blob_sizes = self._tree_blob_sizes(source.owner, source.repository, head)
         raw_files = self._get_paginated_files(f"{prefix}/files")
+        if any(
+            isinstance(file.get("filename"), str) and file["filename"] not in blob_sizes
+            for file in raw_files
+        ):
+            base_sizes = self._tree_blob_sizes(source.owner, source.repository, base)
+            blob_sizes = base_sizes | blob_sizes
         files, skipped = self._limited_files(raw_files, blob_sizes)
         return RepositorySnapshot(
             source=source,
@@ -102,9 +108,9 @@ class GitHubProvider:
                 return all_files
             page += 1
 
-    def _head_blob_sizes(self, owner: str, repository: str, head: str) -> dict[str, int]:
+    def _tree_blob_sizes(self, owner: str, repository: str, revision: str) -> dict[str, int]:
         payload = self._get_json(
-            f"/repos/{owner}/{repository}/git/trees/{head}", params={"recursive": 1}
+            f"/repos/{owner}/{repository}/git/trees/{revision}", params={"recursive": 1}
         )
         if not isinstance(payload, dict) or not isinstance(payload.get("tree"), list):
             raise GitHubProviderError("GitHub API returned an invalid tree response")

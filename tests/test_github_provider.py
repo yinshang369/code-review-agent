@@ -178,6 +178,61 @@ def test_github_snapshot_keeps_tree_mapped_files_when_tree_is_truncated():
     assert snapshot.skipped_files == ("src/missing.py",)
 
 
+def test_github_snapshot_uses_base_tree_size_for_a_deleted_file():
+    """Using only the head tree drops a deleted file that still has a review patch."""
+    tree_requests: list[str] = []
+
+    def transport(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/pulls/42"):
+            return httpx.Response(200, json=github_metadata())
+        if request.url.path.endswith("/pulls/42/files"):
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "sha": "deleted-sha",
+                        "filename": "src/deleted.py",
+                        "status": "removed",
+                        "additions": 0,
+                        "deletions": 2,
+                        "changes": 2,
+                        "blob_url": "https://github.com/acme/widgets/blob/base-sha/src/deleted.py",
+                        "raw_url": "https://raw.githubusercontent.com/acme/widgets/base-sha/src/deleted.py",
+                        "contents_url": "https://api.github.com/repos/acme/widgets/contents/src/deleted.py?ref=base-sha",
+                        "patch": "@@ -1,2 +0,0 @@\n-deleted = True\n-old = True\n",
+                    }
+                ],
+            )
+        tree_requests.append(request.url.path.rsplit("/", 1)[-1])
+        if request.url.path.endswith("/head-sha"):
+            return httpx.Response(
+                200,
+                json={"sha": "head-sha", "url": "https://api.github.com/tree/head", "truncated": False, "tree": []},
+            )
+        return httpx.Response(
+            200,
+            json={
+                "sha": "base-sha",
+                "url": "https://api.github.com/tree/base",
+                "truncated": False,
+                "tree": [
+                    {"path": "src/deleted.py", "mode": "100644", "type": "blob", "sha": "deleted-sha", "size": 77, "url": "https://api.github.com/blob/deleted-sha"}
+                ],
+            },
+        )
+
+    provider = GitHubProvider(
+        Settings(github_token="server-only-token"), transport=httpx.MockTransport(transport)
+    )
+
+    snapshot = provider.snapshot("https://github.com/acme/widgets/pull/42", mode=ReviewMode.CHANGESET)
+
+    assert tree_requests == ["head-sha", "base-sha"]
+    assert [file.path for file in snapshot.files] == ["src/deleted.py"]
+    assert snapshot.files[0].size_bytes == 77
+    assert "-deleted = True" in snapshot.files[0].patch
+
+
 def test_github_snapshot_follows_files_pagination_before_applying_limits():
     """Stopping after page one would miss the reviewable file on page two."""
     requested_pages: list[str] = []
@@ -195,6 +250,16 @@ def test_github_snapshot_follows_files_pagination_before_applying_limits():
                     "tree": [
                         {"path": "src/page_two.py", "mode": "100644", "type": "blob", "sha": "page-two", "size": 23, "url": "https://api.github.com/blob/page-two"}
                     ],
+                },
+            )
+        if request.url.path.endswith("/git/trees/base-sha"):
+            return httpx.Response(
+                200,
+                json={
+                    "sha": "base-sha",
+                    "url": "https://api.github.com/repos/acme/widgets/git/trees/base-sha",
+                    "truncated": False,
+                    "tree": [],
                 },
             )
         requested_pages.append(request.url.params["page"])

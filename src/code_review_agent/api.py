@@ -46,7 +46,8 @@ class _LocalValidationPayload(BaseModel):
 
 def create_app(service: ReviewService | None = None) -> FastAPI:
     application = FastAPI(title="Code Review Agent", version="0.1.0")
-    review_service = service or ReviewService(Settings.from_environment())
+    settings = Settings.from_environment()
+    review_service = service or ReviewService(settings, runtime_root=settings.runtime_root)
 
     @application.get("/health")
     def health() -> dict[str, str]:

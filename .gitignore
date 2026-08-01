@@ -6,6 +6,7 @@ __pycache__/
 runtime/
 eval_results/evaluation_*.json
 eval_results/*.json
+!eval_results/offline_baseline.json
 frontend/node_modules/
 frontend/.npm-cache/
 frontend/dist/
@@ -13,3 +14,4 @@ frontend/*.tsbuildinfo
 .superpowers/
 task-3-report.md
 task-4-report.md
+task-5-report.md

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 import re
 
 import httpx
@@ -20,6 +21,12 @@ _PR_URL = re.compile(
 
 class GitHubProviderError(ValueError):
     """A safe, token-free GitHub API error."""
+
+
+@dataclass(frozen=True, slots=True)
+class _GitTree:
+    blob_sizes: dict[str, int]
+    truncated: bool
 
 
 class GitHubProvider:
@@ -47,15 +54,17 @@ class GitHubProvider:
         metadata = self._get_json(prefix)
         base = _nested_string(metadata, "base", "sha")
         head = _nested_string(metadata, "head", "sha")
-        blob_sizes = self._tree_blob_sizes(source.owner, source.repository, head)
+        head_tree = self._tree_blob_sizes(source.owner, source.repository, head)
         raw_files = self._get_paginated_files(f"{prefix}/files")
+        base_tree = None
         if any(
-            isinstance(file.get("filename"), str) and file["filename"] not in blob_sizes
+            file.get("status") == "removed"
+            and isinstance(file.get("filename"), str)
+            and file["filename"] not in head_tree.blob_sizes
             for file in raw_files
         ):
-            base_sizes = self._tree_blob_sizes(source.owner, source.repository, base)
-            blob_sizes = base_sizes | blob_sizes
-        files, skipped = self._limited_files(raw_files, blob_sizes)
+            base_tree = self._tree_blob_sizes(source.owner, source.repository, base)
+        files, skipped = self._limited_files(raw_files, head_tree, base_tree)
         return RepositorySnapshot(
             source=source,
             mode=mode,
@@ -108,11 +117,15 @@ class GitHubProvider:
                 return all_files
             page += 1
 
-    def _tree_blob_sizes(self, owner: str, repository: str, revision: str) -> dict[str, int]:
+    def _tree_blob_sizes(self, owner: str, repository: str, revision: str) -> _GitTree:
         payload = self._get_json(
             f"/repos/{owner}/{repository}/git/trees/{revision}", params={"recursive": 1}
         )
-        if not isinstance(payload, dict) or not isinstance(payload.get("tree"), list):
+        if (
+            not isinstance(payload, dict)
+            or not isinstance(payload.get("tree"), list)
+            or not isinstance(payload.get("truncated"), bool)
+        ):
             raise GitHubProviderError("GitHub API returned an invalid tree response")
         sizes: dict[str, int] = {}
         for entry in payload["tree"]:
@@ -122,10 +135,10 @@ class GitHubProvider:
             size = entry.get("size")
             if isinstance(path, str) and isinstance(size, int) and not isinstance(size, bool) and size >= 0:
                 sizes[path] = size
-        return sizes
+        return _GitTree(blob_sizes=sizes, truncated=payload["truncated"])
 
     def _limited_files(
-        self, raw_files: list[dict], blob_sizes: dict[str, int]
+        self, raw_files: list[dict], head_tree: _GitTree, base_tree: _GitTree | None
     ) -> tuple[tuple[RepositoryFile, ...], list[str]]:
         files: list[RepositoryFile] = []
         skipped: list[str] = []
@@ -133,7 +146,7 @@ class GitHubProvider:
         for raw in raw_files:
             path = raw.get("filename")
             patch = raw.get("patch")
-            size = blob_sizes.get(path) if isinstance(path, str) else None
+            size = self._pr_file_size(raw, head_tree, base_tree)
             if (
                 not isinstance(path, str)
                 or not isinstance(patch, str)
@@ -161,6 +174,22 @@ class GitHubProvider:
             )
             diff_lines += patch_lines
         return tuple(files), skipped
+
+    @staticmethod
+    def _pr_file_size(raw: dict, head_tree: _GitTree, base_tree: _GitTree | None) -> int | None:
+        path = raw.get("filename")
+        if not isinstance(path, str):
+            return None
+        size = head_tree.blob_sizes.get(path)
+        if size is not None:
+            return size
+        if raw.get("status") == "removed" and base_tree is not None:
+            return base_tree.blob_sizes.get(path)
+        if head_tree.truncated:
+            # The head blob may have been omitted, so an old base size is not evidence
+            # that the current file is within the limit.
+            return None
+        return None
 
 
 def _nested_string(payload: dict | list, parent: str, child: str) -> str:

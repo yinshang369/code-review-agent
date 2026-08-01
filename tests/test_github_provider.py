@@ -178,6 +178,57 @@ def test_github_snapshot_keeps_tree_mapped_files_when_tree_is_truncated():
     assert snapshot.skipped_files == ("src/missing.py",)
 
 
+def test_github_snapshot_does_not_use_base_size_for_modified_file_missing_from_truncated_head_tree():
+    """A stale small base blob must not bypass the size guard for a modified head file."""
+    tree_requests: list[str] = []
+
+    def transport(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/pulls/42"):
+            return httpx.Response(200, json=github_metadata())
+        if request.url.path.endswith("/pulls/42/files"):
+            return httpx.Response(200, json=[github_file("src/changed.py")])
+        revision = request.url.path.rsplit("/", 1)[-1]
+        tree_requests.append(revision)
+        if revision == "head-sha":
+            return httpx.Response(
+                200,
+                json={
+                    "sha": "head-sha",
+                    "url": "https://api.github.com/tree/head",
+                    "truncated": True,
+                    "tree": [],
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "sha": "base-sha",
+                "url": "https://api.github.com/tree/base",
+                "truncated": False,
+                "tree": [
+                    {
+                        "path": "src/changed.py",
+                        "mode": "100644",
+                        "type": "blob",
+                        "sha": "old-sha",
+                        "size": 23,
+                        "url": "https://api.github.com/blob/old-sha",
+                    }
+                ],
+            },
+        )
+
+    provider = GitHubProvider(
+        Settings(github_token="server-only-token"), transport=httpx.MockTransport(transport)
+    )
+
+    snapshot = provider.snapshot("https://github.com/acme/widgets/pull/42", mode=ReviewMode.CHANGESET)
+
+    assert tree_requests == ["head-sha"]
+    assert snapshot.files == ()
+    assert snapshot.skipped_files == ("src/changed.py",)
+
+
 def test_github_snapshot_uses_base_tree_size_for_a_deleted_file():
     """Using only the head tree drops a deleted file that still has a review patch."""
     tree_requests: list[str] = []

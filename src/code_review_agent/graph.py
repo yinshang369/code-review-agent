@@ -21,6 +21,7 @@ TraceCallback = Callable[[dict[str, Any]], None]
 class _WorkflowState(TypedDict, total=False):
     snapshot: RepositorySnapshot
     available_test_paths: tuple[str, ...]
+    test_index_complete: bool
     candidates: tuple[Finding, ...]
     specialist_findings: tuple[Finding, ...]
     verification: VerificationResult
@@ -49,7 +50,7 @@ class ReviewGraph:
         workflow = StateGraph(_WorkflowState)
         workflow.add_node("scope_planner", self._scope_planner)
         workflow.add_node("context_collector", self._context_collector)
-        workflow.add_node("correctness", self._specialist("correctness", {"reliability", "configuration"}))
+        workflow.add_node("correctness", self._specialist("correctness", {"reliability", "configuration", "llm_supplement"}))
         workflow.add_node("security", self._specialist("security", {"security"}))
         workflow.add_node("maintainability", self._specialist("maintainability", {"maintainability"}))
         workflow.add_node("testing", self._specialist("testing", {"testing"}))
@@ -71,12 +72,14 @@ class ReviewGraph:
         snapshot: RepositorySnapshot,
         *,
         available_test_paths: Iterable[str],
+        test_index_complete: bool = True,
         on_event: TraceCallback | None = None,
     ) -> GraphRun:
         trace: list[dict[str, Any]] = []
         initial: _WorkflowState = {
             "snapshot": snapshot,
             "available_test_paths": tuple(sorted(set(available_test_paths))),
+            "test_index_complete": test_index_complete,
             "specialist_findings": (),
             "trace": trace,
             "callback": on_event,
@@ -100,6 +103,7 @@ class ReviewGraph:
         candidates = analyze_files(
             state["snapshot"].files,
             available_test_paths=state["available_test_paths"],
+            test_index_complete=state["test_index_complete"],
         )
         if self._supplemental_reviewer is not None:
             # Online suggestions are candidates only; the deterministic verifier retains final authority.
@@ -146,6 +150,18 @@ class ReviewGraph:
 
     @staticmethod
     def _emit(state: _WorkflowState, node: str, status: str, **metadata: Any) -> None:
+        next_node = {
+            "scope_planner": "context_collector",
+            "context_collector": "correctness",
+            "correctness": "security",
+            "security": "maintainability",
+            "maintainability": "testing",
+            "testing": "verifier",
+            "verifier": "reporter",
+            "reporter": "end",
+        }.get(node, "end")
+        if node == "run" and status == "in_progress":
+            next_node = "scope_planner"
         event = {
             "sequence": len(state["trace"]) + 1,
             "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -153,7 +169,7 @@ class ReviewGraph:
             "status": status,
             "metadata": metadata,
             "state_keys": sorted(key for key in state if key not in {"callback", "trace"}),
-            "next_node": {"run": "scope_planner", "scope_planner": "context_collector", "context_collector": "correctness", "correctness": "security", "security": "maintainability", "maintainability": "testing", "testing": "verifier", "verifier": "reporter", "reporter": "end"}.get(node, "end"),
+            "next_node": next_node,
         }
         state["trace"].append(event)
         callback = state.get("callback")

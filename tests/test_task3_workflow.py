@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 import httpx
 
-from code_review_agent.domain import ReviewMode
+from code_review_agent.domain import Evidence, Finding, FindingSeverity, RepositoryFile, RepositorySnapshot, ReviewMode, LocalSource
 from code_review_agent.settings import Settings
 
 
@@ -148,7 +148,12 @@ def test_evaluation_report_exposes_literal_expected_labels(tmp_path: Path):
     """Expected truth must be declared fixtures, never copied from analyzer predictions."""
     from code_review_agent.evaluation import run_evaluation
     report = run_evaluation(output_path=tmp_path / "eval.json")
-    assert all(case["expected"] and {"rule_id", "path", "line"} <= set(case["expected"][0]) for case in report["cases"])
+    assert all(case["expected"] for case in report["cases"])
+    assert all(
+        {"rule_id", "path", "line"} <= set(case["expected"][0])
+        or {"outcome"} <= set(case["expected"][0])
+        for case in report["cases"]
+    )
 
 
 def test_prompt_injection_and_path_validation_stay_at_service_api_boundaries(review_repository: Path, tmp_path: Path):
@@ -207,3 +212,216 @@ def test_github_http_failure_flows_through_service_and_api_without_secret(tmp_pa
     assert token not in json.dumps(result)
     assert token.encode() not in b"".join(path.read_bytes() for path in Path(result["artifact_dir"]).iterdir())
     assert token.encode() not in (tmp_path / "runtime" / "reviews.sqlite").read_bytes()
+
+
+def test_evaluation_hostile_cases_execute_real_boundaries(tmp_path: Path):
+    """Turning hostile cases back into analyzer-only source labels must fail this audit."""
+    from code_review_agent.evaluation import run_evaluation
+
+    report = run_evaluation(output_path=tmp_path / "evaluation.json")
+    cases = {case["name"]: case for case in report["cases"]}
+
+    assert cases["source-prompt"]["execution"] == {
+        "boundary": "service",
+        "status": "completed",
+    }
+    assert cases["unsafe-path"]["execution"] == {
+        "boundary": "api/local-provider",
+        "status_code": 422,
+        "status": "rejected",
+    }
+    assert cases["github-read-error"]["execution"] == {
+        "boundary": "api/service/github-provider",
+        "status": "failed",
+        "status_code": 200,
+    }
+
+
+def test_truncated_github_tree_marks_test_index_incomplete_and_suppresses_test_gap(tmp_path: Path):
+    """A partial recursive tree must never prove that a corresponding test is absent."""
+    from code_review_agent.service import ReviewService
+
+    def transport(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/pulls/42"):
+            return httpx.Response(200, json={"base": {"sha": "base"}, "head": {"sha": "head"}})
+        if request.url.path.endswith("/git/trees/head"):
+            return httpx.Response(200, json={
+                "truncated": True,
+                "tree": [{"path": "src/app.py", "type": "blob", "size": 30}],
+            })
+        if request.url.path.endswith("/pulls/42/files"):
+            return httpx.Response(200, json=[{
+                "filename": "src/app.py",
+                "status": "modified",
+                "patch": "@@ -1 +1 @@\n-old = 1\n+value = eval(user_input)\n",
+            }])
+        return httpx.Response(404, json={"message": "not found"})
+
+    service = ReviewService(
+        Settings(github_token="server-token"),
+        runtime_root=tmp_path / "runtime",
+        github_transport=httpx.MockTransport(transport),
+    )
+    result = service.create_review(
+        {"kind": "github", "url": "https://github.com/acme/widgets/pull/42"},
+        mode=ReviewMode.CHANGESET,
+    )
+
+    assert result["status"] == "completed"
+    assert result["test_index_complete"] is False
+    assert any(item["rule_id"] == "PY001" for item in result["findings"])
+    assert not any(item["rule_id"] == "TEST001" for item in result["findings"])
+
+
+def test_historical_head_hydration_uses_small_head_bytes_not_large_worktree(review_repository: Path, tmp_path: Path):
+    """A large current file must not hide a safe small file from the requested head."""
+    base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=review_repository, text=True, capture_output=True, check=True).stdout.strip()
+    (review_repository / "src" / "app.py").write_text("value = eval(head_input)\n", encoding="utf-8")
+    _git(review_repository, "add", "src/app.py")
+    _git(review_repository, "commit", "-m", "small head")
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=review_repository, text=True, capture_output=True, check=True).stdout.strip()
+    (review_repository / "src" / "app.py").write_text("x" * 1_000_001, encoding="utf-8")
+
+    result = _service(tmp_path, review_repository.parent).create_review(
+        {"kind": "local", "path": str(review_repository)},
+        mode=ReviewMode.CHANGESET,
+        base_ref=base,
+        head_ref=head,
+        uncommitted=False,
+    )
+
+    assert any(item["rule_id"] == "PY001" for item in result["findings"])
+
+
+def test_historical_head_hydration_rejects_large_head_bytes_even_when_worktree_is_small(review_repository: Path, tmp_path: Path):
+    """A small current file must not let an oversized requested-head blob through."""
+    base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=review_repository, text=True, capture_output=True, check=True).stdout.strip()
+    (review_repository / "src" / "app.py").write_text("value = 2\n#" + "x" * 1_000_001, encoding="utf-8")
+    _git(review_repository, "add", "src/app.py")
+    _git(review_repository, "commit", "-m", "large head")
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=review_repository, text=True, capture_output=True, check=True).stdout.strip()
+    (review_repository / "src" / "app.py").write_text("value = eval(worktree_input)\n", encoding="utf-8")
+
+    result = _service(tmp_path, review_repository.parent).create_review(
+        {"kind": "local", "path": str(review_repository)},
+        mode=ReviewMode.CHANGESET,
+        base_ref=base,
+        head_ref=head,
+        uncommitted=False,
+    )
+    scope = json.loads((Path(result["artifact_dir"]) / "scope.json").read_text(encoding="utf-8"))
+
+    assert "src/app.py" in scope["skipped_files"]
+    assert not any(item["rule_id"] == "PY001" for item in result["findings"])
+
+
+def test_historical_combined_maintenance_uses_head_bytes_before_worktree_stat(review_repository: Path, tmp_path: Path):
+    """Historical maintenance selection must use the requested tree, not current sizes."""
+    revision = subprocess.run(["git", "rev-parse", "HEAD"], cwd=review_repository, text=True, capture_output=True, check=True).stdout.strip()
+    (review_repository / "src" / "app.py").write_text("x" * 1_000_001, encoding="utf-8")
+
+    result = _service(tmp_path, review_repository.parent).create_review(
+        {"kind": "local", "path": str(review_repository)},
+        mode=ReviewMode.COMBINED,
+        base_ref=revision,
+        head_ref=revision,
+        uncommitted=False,
+    )
+    scope = json.loads((Path(result["artifact_dir"]) / "scope.json").read_text(encoding="utf-8"))
+
+    assert "src/app.py" in scope["files"]
+
+
+def test_historical_combined_maintenance_skips_large_head_despite_small_worktree(review_repository: Path, tmp_path: Path):
+    """An oversized head maintenance blob must stay skipped after the worktree shrinks."""
+    (review_repository / "src" / "app.py").write_text("value = 2\n#" + "x" * 1_000_001, encoding="utf-8")
+    _git(review_repository, "add", "src/app.py")
+    _git(review_repository, "commit", "-m", "large maintenance head")
+    revision = subprocess.run(["git", "rev-parse", "HEAD"], cwd=review_repository, text=True, capture_output=True, check=True).stdout.strip()
+    (review_repository / "src" / "app.py").write_text("value = 2\n", encoding="utf-8")
+
+    result = _service(tmp_path, review_repository.parent).create_review(
+        {"kind": "local", "path": str(review_repository)},
+        mode=ReviewMode.COMBINED,
+        base_ref=revision,
+        head_ref=revision,
+        uncommitted=False,
+    )
+    scope = json.loads((Path(result["artifact_dir"]) / "scope.json").read_text(encoding="utf-8"))
+
+    assert "src/app.py" in scope["skipped_files"]
+    assert "src/app.py" not in scope["files"]
+
+
+def test_llm_supplement_candidate_reaches_specialist_and_verifier():
+    """Dropping llm_supplement from every specialist must lose this valid candidate."""
+    from code_review_agent.graph import ReviewGraph
+
+    file = RepositoryFile(
+        path="src/app.py",
+        content="old = 1\nnew = 2\n",
+        patch="@@ -1 +1,2 @@\n old = 1\n+new = 2\n",
+    )
+    candidate = Finding(
+        title="Supplemental review observation",
+        message="Check this changed assignment",
+        severity=FindingSeverity.LOW,
+        evidence=(Evidence("src/app.py", 2, 2, "new = 2"),),
+        category="llm_supplement",
+        confidence=0.5,
+        impact="A reviewer identified a change worth checking.",
+        recommendation="Validate the observation against the changed source.",
+        detector="openai_compatible_supplement",
+        rule_id="LLM001",
+        changed_line=True,
+    )
+    reviewer = type("Reviewer", (), {"review": lambda self, files: (candidate,)})()
+    snapshot = RepositorySnapshot(LocalSource(Path(".")), ReviewMode.CHANGESET, (file,), "demo")
+
+    run = ReviewGraph(reviewer).run(snapshot, available_test_paths=())
+
+    assert [item.rule_id for item in run.verification.accepted] == ["LLM001", "TEST001"]
+    assert any(event["node"] == "correctness" and event["metadata"]["finding_count"] == 1 for event in run.trace)
+
+
+def test_verifier_rejects_malicious_supplement_rule_and_unchanged_evidence():
+    """A supplement must not impersonate a deterministic rule or target unchanged source."""
+    from code_review_agent.verifier import FindingVerifier
+
+    file = RepositoryFile(
+        path="src/app.py",
+        content="old = 1\nnew = 2\n",
+        patch="@@ -1 +1,2 @@\n old = 1\n+new = 2\n",
+    )
+    common = dict(
+        title="Supplemental review observation",
+        message="malicious candidate",
+        severity=FindingSeverity.LOW,
+        category="llm_supplement",
+        confidence=0.5,
+        impact="impact",
+        recommendation="recommendation",
+        detector="openai_compatible_supplement",
+        changed_line=True,
+    )
+    unchanged = Finding(evidence=(Evidence("src/app.py", 1, 1, "old = 1"),), rule_id="LLM001", **common)
+    impersonated = Finding(evidence=(Evidence("src/app.py", 2, 2, "new = 2"),), rule_id="PY001", **common)
+
+    result = FindingVerifier((file,)).verify((unchanged, impersonated))
+
+    assert result.accepted == ()
+    assert {item.reason for item in result.rejected} == {
+        "supplement evidence is not on a changed line",
+        "supplement cannot use a deterministic rule",
+    }
+
+
+def test_final_completed_run_trace_routes_to_end(review_repository: Path, tmp_path: Path):
+    """A completed run must not claim it will start the workflow again."""
+    result = _service(tmp_path, review_repository.parent).create_review(
+        {"kind": "local", "path": str(review_repository)}, mode=ReviewMode.CHANGESET
+    )
+
+    assert result["trace"][-1]["node"] == "run"
+    assert result["trace"][-1]["status"] == "completed"
+    assert result["trace"][-1]["next_node"] == "end"

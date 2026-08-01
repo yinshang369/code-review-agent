@@ -70,7 +70,13 @@ class ReviewService:
             snapshot = self._snapshot(source_data, mode, base_ref, head_ref, uncommitted)
             snapshot = self._hydrate_local_text(snapshot)
             available_test_paths = self._available_test_paths(snapshot)
-            run = self.graph.run(snapshot, available_test_paths=available_test_paths, on_event=persist_event)
+            test_index_complete = snapshot.available_paths_complete
+            run = self.graph.run(
+                snapshot,
+                available_test_paths=available_test_paths,
+                test_index_complete=test_index_complete,
+                on_event=persist_event,
+            )
             finding_ids = self.store.save_verification(review_id, run.verification)
             comments = []
             for finding_id, comment in zip(finding_ids, run.draft_comments):
@@ -96,6 +102,7 @@ class ReviewService:
                 "mode": mode.value,
                 "artifact_dir": str(artifact_dir),
                 "available_test_paths": list(available_test_paths),
+                "test_index_complete": test_index_complete,
                 "summary": run.summary,
                 "severity_counts": dict(sorted(severity_counts.items())),
                 "risk_counts": risk_counts,
@@ -186,7 +193,9 @@ class ReviewService:
                 historical = provider.read_file_at_ref(root, snapshot.head_ref, file.path)
                 if historical is not None:
                     hydrated.append(replace(file, content=historical))
-                    continue
+                else:
+                    hydrated.append(file)
+                continue
             if not _within(candidate, root) or not candidate.is_file() or candidate.stat().st_size > MAX_FILE_BYTES:
                 hydrated.append(file)
                 continue
@@ -212,7 +221,7 @@ class ReviewService:
         return tuple(sorted(path for path in (snapshot.available_paths or tuple(file.path for file in snapshot.files)) if _is_test_path(path)))
 
     def _write_artifacts(self, directory: Path, snapshot, result: dict[str, Any], run) -> None:
-        self._write_json(directory / "scope.json", {"repository": snapshot.repository, "mode": snapshot.mode.value, "files": [file.path for file in snapshot.files], "skipped_files": list(snapshot.skipped_files)})
+        self._write_json(directory / "scope.json", {"repository": snapshot.repository, "mode": snapshot.mode.value, "files": [file.path for file in snapshot.files], "skipped_files": list(snapshot.skipped_files), "test_index_complete": snapshot.available_paths_complete})
         self._write_text(directory / "diff.patch", "\n".join(file.patch for file in snapshot.files))
         self._write_json(directory / "findings.jsonl", result["findings"], lines=True)
         self._write_json(directory / "verifier.json", {"accepted": result["findings"], "rejected": result["rejected"]})

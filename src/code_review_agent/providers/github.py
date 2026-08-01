@@ -75,6 +75,7 @@ class GitHubProvider:
             head_ref=head,
             skipped_files=tuple(skipped),
             available_paths=head_tree.paths,
+            available_paths_complete=not head_tree.truncated,
         )
 
     def _parse_pr_url(self, value: str) -> GitHubPullRequestSource:

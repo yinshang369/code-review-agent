@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 
-from .analyzers import _RULES, _source_lines
+from .analyzers import _RULES, _changed_lines, _source_lines
 from .domain import Finding, RepositoryFile
 
 
@@ -25,7 +25,9 @@ class FindingVerifier:
     """Verifies only supplied snapshot text and never reads a repository path."""
 
     def __init__(self, files: Iterable[RepositoryFile]) -> None:
-        self._sources = {file.path: _source_lines(file) for file in files}
+        materialized = tuple(files)
+        self._sources = {file.path: _source_lines(file) for file in materialized}
+        self._changed_lines = {file.path: _changed_lines(file) for file in materialized}
 
     def verify(self, findings: Iterable[Finding]) -> VerificationResult:
         accepted: list[Finding] = []
@@ -48,6 +50,8 @@ class FindingVerifier:
         return VerificationResult(tuple(accepted), tuple(rejected))
 
     def _rejection_reason(self, finding: Finding, accepted: list[Finding]) -> str | None:
+        if finding.detector == "openai_compatible_supplement" and finding.rule_id != "LLM001":
+            return "supplement cannot use a deterministic rule"
         if finding.rule_id not in _RULES:
             return "unsupported rule"
         if not all(
@@ -75,6 +79,11 @@ class FindingVerifier:
             if excerpt != evidence.excerpt.strip():
                 return "evidence quote does not match source"
         evidence = finding.evidence[0]
+        if finding.rule_id == "LLM001":
+            if finding.detector != "openai_compatible_supplement":
+                return "unsupported supplement detector"
+            if not finding.changed_line or evidence.line_start not in self._changed_lines.get(evidence.path, set()):
+                return "supplement evidence is not on a changed line"
         if any(
             prior.rule_id == finding.rule_id
             and prior.path == evidence.path

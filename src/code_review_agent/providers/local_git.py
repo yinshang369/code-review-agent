@@ -65,7 +65,9 @@ class LocalGitProvider:
         files = list(changed)
         if mode in (ReviewMode.MAINTENANCE, ReviewMode.COMBINED):
             existing = {file.path for file in files}
-            maintenance, maintenance_skipped = self._maintenance_files(repo, MAX_FILES - len(files), existing)
+            maintenance, maintenance_skipped = self._maintenance_files(
+                repo, MAX_FILES - len(files), existing, head_ref
+            )
             files.extend(maintenance)
             skipped.extend(maintenance_skipped)
 
@@ -131,7 +133,13 @@ class LocalGitProvider:
         if not _SAFE_REF.fullmatch(ref) or ".." in path or path.startswith(("/", "\\")):
             raise LocalRepositoryError("invalid historical file reference")
         data = self._run(repo, "show", f"{ref}:{path}", allow_failure=True)
-        return data.decode("utf-8") if isinstance(data, bytes) else data
+        raw = data if isinstance(data, bytes) else data.encode("utf-8")
+        if len(raw) > MAX_FILE_BYTES or _is_binary_bytes(raw):
+            return None
+        try:
+            return raw.decode("utf-8")
+        except UnicodeDecodeError:
+            return None
 
     def list_paths_at_ref(self, repository: Path | str, ref: str) -> tuple[str, ...]:
         repo = self._resolve_repository(repository)
@@ -207,8 +215,8 @@ class LocalGitProvider:
             if file.is_binary or _should_skip_path(file.path):
                 skipped.append(file.path)
                 continue
-            size = self._size_for_changed_file(repo, file.path, head_ref)
-            if size is not None and size > MAX_FILE_BYTES:
+            size, target_is_binary = self._metadata_for_changed_file(repo, file.path, head_ref)
+            if target_is_binary or (size is not None and size > MAX_FILE_BYTES):
                 skipped.append(file.path)
                 continue
             patch_lines = file.patch.count("\n")
@@ -227,20 +235,28 @@ class LocalGitProvider:
             diff_lines += patch_lines
         return tuple(files), skipped
 
-    def _size_for_changed_file(self, repo: Path, relative_path: str, head_ref: str | None) -> int | None:
+    def _metadata_for_changed_file(
+        self, repo: Path, relative_path: str, head_ref: str | None
+    ) -> tuple[int | None, bool]:
+        if head_ref:
+            data = self._run(repo, "show", f"{head_ref}:{relative_path}", allow_failure=True)
+            raw = data if isinstance(data, bytes) else data.encode("utf-8")
+            return len(raw), _is_binary_bytes(raw)
         candidate = (repo / relative_path).resolve()
         if _is_within(candidate, repo) and candidate.is_file():
-            return candidate.stat().st_size
-        if head_ref:
-            return len(self._run(repo, "show", f"{head_ref}:{relative_path}"))
-        return None
+            return candidate.stat().st_size, _is_binary_file(candidate)
+        return None, False
 
     def _maintenance_files(
-        self, repo: Path, remaining: int, existing: set[str]
+        self, repo: Path, remaining: int, existing: set[str], head_ref: str | None = None
     ) -> tuple[tuple[RepositoryFile, ...], list[str]]:
         if remaining <= 0:
             return (), []
-        names = self._run(repo, "ls-files", "-z", text=True).split("\0")
+        names = (
+            self._run(repo, "ls-tree", "-r", "-z", "--name-only", head_ref, text=True).split("\0")
+            if head_ref
+            else self._run(repo, "ls-files", "-z", text=True).split("\0")
+        )
         files: list[RepositoryFile] = []
         skipped: list[str] = []
         for name in filter(None, names):
@@ -248,17 +264,22 @@ class LocalGitProvider:
             if name in existing or _should_skip_path(name) or not _is_within(candidate, repo):
                 skipped.append(name)
                 continue
-            if (
-                not candidate.is_file()
-                or candidate.stat().st_size > MAX_FILE_BYTES
-                or _is_binary_file(candidate)
-            ):
+            if head_ref:
+                data = self._run(repo, "show", f"{head_ref}:{name}", allow_failure=True)
+                raw = data if isinstance(data, bytes) else data.encode("utf-8")
+                size = len(raw)
+                unavailable = size > MAX_FILE_BYTES or _is_binary_bytes(raw)
+            else:
+                unavailable = not candidate.is_file()
+                size = candidate.stat().st_size if not unavailable else 0
+                unavailable = unavailable or size > MAX_FILE_BYTES or _is_binary_file(candidate)
+            if unavailable:
                 skipped.append(name)
                 continue
             if len(files) >= remaining:
                 skipped.append(name)
                 continue
-            files.append(RepositoryFile(path=name, size_bytes=candidate.stat().st_size))
+            files.append(RepositoryFile(path=name, size_bytes=size))
         return tuple(files), skipped
 
 
@@ -285,3 +306,7 @@ def _is_binary_file(path: Path) -> bool:
     """Detect binary content without loading a review-sized file into memory."""
     with path.open("rb") as source:
         return b"\0" in source.read(8_192)
+
+
+def _is_binary_bytes(data: bytes) -> bool:
+    return b"\0" in data[:8_192]

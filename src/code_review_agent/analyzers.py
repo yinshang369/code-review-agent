@@ -54,7 +54,8 @@ _RULES = {
 
 
 def analyze_files(
-    files: Iterable[RepositoryFile], *, available_test_paths: Iterable[str] | None = None
+    files: Iterable[RepositoryFile], *, available_test_paths: Iterable[str] | None = None,
+    test_index_complete: bool = True,
 ) -> tuple[Finding, ...]:
     """Analyze supplied text only; no repository files are opened or executed."""
     materialized = tuple(files)
@@ -72,7 +73,8 @@ def analyze_files(
         if file.path.endswith(_JAVASCRIPT_SUFFIXES):
             findings.extend(_analyze_javascript(file, source_lines))
         findings.extend(_analyze_general(file, source_lines))
-    findings.extend(_analyze_test_gaps(materialized, available_test_paths))
+    if test_index_complete:
+        findings.extend(_analyze_test_gaps(materialized, available_test_paths))
     return tuple(findings)
 
 

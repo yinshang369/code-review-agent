@@ -215,6 +215,11 @@ class ReviewStore:
                 query = f"SELECT COUNT(*) FROM {table} WHERE review_id = ?"
             return int(self._connection.execute(query, (review_id,)).fetchone()[0])
 
+    def close(self) -> None:
+        """Release the SQLite file handle owned by this store."""
+        with self._lock:
+            self._connection.close()
+
 
 def _json_without_secrets(value: Mapping[str, Any]) -> str:
     return json.dumps(_without_secrets(value), sort_keys=True, separators=(",", ":"), default=str)

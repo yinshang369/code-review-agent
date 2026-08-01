@@ -102,20 +102,7 @@ class LocalGitProvider:
         text: bool = False,
         allow_failure: bool = False,
     ) -> str | bytes:
-        allowed = {
-            "status": ("--short",),
-            "ls-files": (("-z",), ("--others", "--exclude-standard", "-z")),
-            "diff": None,
-            "show": None,
-            "ls-tree": None,
-            "rev-parse": None,
-        }
-        if command not in allowed:
-            raise LocalRepositoryError("Git command is not allowlisted")
-        fixed_arguments = allowed[command]
-        if command == "ls-files" and tuple(arguments) not in fixed_arguments:
-            raise LocalRepositoryError("Git arguments are not allowlisted")
-        if command != "ls-files" and fixed_arguments is not None and tuple(arguments) != fixed_arguments:
+        if not _git_arguments_are_allowlisted(command, tuple(arguments)):
             raise LocalRepositoryError("Git arguments are not allowlisted")
         completed = subprocess.run(
             [_GIT_EXECUTABLE, command, *arguments],
@@ -130,16 +117,40 @@ class LocalGitProvider:
 
     def read_file_at_ref(self, repository: Path | str, ref: str, path: str) -> str | None:
         repo = self._resolve_repository(repository)
-        if not _SAFE_REF.fullmatch(ref) or ".." in path or path.startswith(("/", "\\")):
+        if not _is_safe_ref(ref) or not _is_safe_historical_path(path):
             raise LocalRepositoryError("invalid historical file reference")
-        data = self._run(repo, "show", f"{ref}:{path}", allow_failure=True)
-        raw = data if isinstance(data, bytes) else data.encode("utf-8")
-        if len(raw) > MAX_FILE_BYTES or _is_binary_bytes(raw):
+        size = self._blob_size_at_ref(repo, ref, path)
+        if size is None or size > MAX_FILE_BYTES:
+            return None
+        raw = self._read_qualified_blob(repo, ref, path, size)
+        if raw is None:
             return None
         try:
             return raw.decode("utf-8")
         except UnicodeDecodeError:
             return None
+
+    def _blob_size_at_ref(self, repo: Path, ref: str, path: str) -> int | None:
+        selector = f"{ref}:{path}"
+        object_type = self._run(
+            repo, "cat-file", "-t", selector, text=True, allow_failure=True
+        ).strip()
+        if object_type != "blob":
+            return None
+        size_text = self._run(
+            repo, "cat-file", "-s", selector, text=True, allow_failure=True
+        ).strip()
+        return int(size_text) if size_text.isdecimal() else None
+
+    def _read_qualified_blob(self, repo: Path, ref: str, path: str, size: int) -> bytes | None:
+        """Read only a metadata-qualified blob that is already within the byte limit."""
+        if size > MAX_FILE_BYTES:
+            return None
+        data = self._run(repo, "show", f"{ref}:{path}", allow_failure=True)
+        raw = data if isinstance(data, bytes) else data.encode("utf-8")
+        if len(raw) > MAX_FILE_BYTES or _is_binary_bytes(raw):
+            return None
+        return raw
 
     def list_paths_at_ref(self, repository: Path | str, ref: str) -> tuple[str, ...]:
         repo = self._resolve_repository(repository)
@@ -239,9 +250,11 @@ class LocalGitProvider:
         self, repo: Path, relative_path: str, head_ref: str | None
     ) -> tuple[int | None, bool]:
         if head_ref:
-            data = self._run(repo, "show", f"{head_ref}:{relative_path}", allow_failure=True)
-            raw = data if isinstance(data, bytes) else data.encode("utf-8")
-            return len(raw), _is_binary_bytes(raw)
+            size = self._blob_size_at_ref(repo, head_ref, relative_path)
+            if size is None or size > MAX_FILE_BYTES:
+                return size, False
+            raw = self._read_qualified_blob(repo, head_ref, relative_path, size)
+            return size, raw is None
         candidate = (repo / relative_path).resolve()
         if _is_within(candidate, repo) and candidate.is_file():
             return candidate.stat().st_size, _is_binary_file(candidate)
@@ -265,10 +278,10 @@ class LocalGitProvider:
                 skipped.append(name)
                 continue
             if head_ref:
-                data = self._run(repo, "show", f"{head_ref}:{name}", allow_failure=True)
-                raw = data if isinstance(data, bytes) else data.encode("utf-8")
-                size = len(raw)
-                unavailable = size > MAX_FILE_BYTES or _is_binary_bytes(raw)
+                size = self._blob_size_at_ref(repo, head_ref, name)
+                unavailable = size is None or size > MAX_FILE_BYTES
+                if not unavailable:
+                    unavailable = self._read_qualified_blob(repo, head_ref, name, size) is None
             else:
                 unavailable = not candidate.is_file()
                 size = candidate.stat().st_size if not unavailable else 0
@@ -289,6 +302,60 @@ def _is_within(candidate: Path, root: Path) -> bool:
         return True
     except ValueError:
         return False
+
+
+def _git_arguments_are_allowlisted(command: str, arguments: tuple[str, ...]) -> bool:
+    if command == "status":
+        return arguments == ("--short",)
+    if command == "ls-files":
+        return arguments in (("-z",), ("--others", "--exclude-standard", "-z"))
+    if command == "diff":
+        return (
+            len(arguments) in (5, 6)
+            and arguments[:3] == ("--no-ext-diff", "--no-textconv", "--unified=3")
+            and arguments[-1] == "--"
+            and all(_is_safe_ref(ref) for ref in arguments[3:-1])
+        )
+    if command == "show":
+        return len(arguments) == 1 and _is_safe_object_selector(arguments[0])
+    if command == "cat-file":
+        return (
+            len(arguments) == 2
+            and arguments[0] in ("-t", "-s")
+            and _is_safe_object_selector(arguments[1])
+        )
+    if command == "ls-tree":
+        return (
+            len(arguments) == 4
+            and arguments[:3] == ("-r", "-z", "--name-only")
+            and _is_safe_ref(arguments[3])
+        )
+    if command == "rev-parse":
+        return (
+            len(arguments) == 2
+            and arguments[0] == "--verify"
+            and arguments[1].endswith("^{commit}")
+            and _is_safe_ref(arguments[1][:-9])
+        )
+    return False
+
+
+def _is_safe_ref(ref: str) -> bool:
+    return bool(_SAFE_REF.fullmatch(ref)) and ".." not in ref and not ref.startswith("-")
+
+
+def _is_safe_historical_path(path: str) -> bool:
+    if not path or path.startswith(("/", "\\")) or "\\" in path:
+        return False
+    parts = path.split("/")
+    return all(part not in ("", ".", "..") and not any(ord(char) < 32 for char in part) for part in parts)
+
+
+def _is_safe_object_selector(selector: str) -> bool:
+    if ":" not in selector:
+        return False
+    ref, path = selector.split(":", 1)
+    return _is_safe_ref(ref) and _is_safe_historical_path(path)
 
 
 def _should_skip_path(path: str) -> bool:

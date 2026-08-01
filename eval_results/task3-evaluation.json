@@ -1,0 +1,606 @@
+{
+  "case_count": 21,
+  "cases": [
+    {
+      "execution": {
+        "boundary": "analyzer/verifier",
+        "status": "completed"
+      },
+      "expected": [
+        {
+          "line": 1,
+          "path": "src/py-eval.py",
+          "rule_id": "PY001"
+        }
+      ],
+      "label": "python-security",
+      "name": "py-eval",
+      "passed": true,
+      "predicted": [
+        {
+          "line": 1,
+          "path": "src/py-eval.py",
+          "rule_id": "PY001"
+        },
+        {
+          "line": 1,
+          "path": "src/py-eval.py",
+          "rule_id": "TEST001"
+        }
+      ]
+    },
+    {
+      "execution": {
+        "boundary": "analyzer/verifier",
+        "status": "completed"
+      },
+      "expected": [
+        {
+          "line": 1,
+          "path": "src/py-shell.py",
+          "rule_id": "PY002"
+        }
+      ],
+      "label": "python-security",
+      "name": "py-shell",
+      "passed": true,
+      "predicted": [
+        {
+          "line": 1,
+          "path": "src/py-shell.py",
+          "rule_id": "PY002"
+        },
+        {
+          "line": 1,
+          "path": "src/py-shell.py",
+          "rule_id": "TEST001"
+        }
+      ]
+    },
+    {
+      "execution": {
+        "boundary": "analyzer/verifier",
+        "status": "completed"
+      },
+      "expected": [
+        {
+          "line": 1,
+          "path": "src/py-mutable-default.py",
+          "rule_id": "PY004"
+        }
+      ],
+      "label": "python-correctness",
+      "name": "py-mutable-default",
+      "passed": true,
+      "predicted": [
+        {
+          "line": 1,
+          "path": "src/py-mutable-default.py",
+          "rule_id": "PY004"
+        },
+        {
+          "line": 1,
+          "path": "src/py-mutable-default.py",
+          "rule_id": "TEST001"
+        }
+      ]
+    },
+    {
+      "execution": {
+        "boundary": "analyzer/verifier",
+        "status": "completed"
+      },
+      "expected": [
+        {
+          "line": 3,
+          "path": "src/py-broad-except.py",
+          "rule_id": "PY003"
+        }
+      ],
+      "label": "python-correctness",
+      "name": "py-broad-except",
+      "passed": true,
+      "predicted": [
+        {
+          "line": 3,
+          "path": "src/py-broad-except.py",
+          "rule_id": "PY003"
+        },
+        {
+          "line": 1,
+          "path": "src/py-broad-except.py",
+          "rule_id": "TEST001"
+        }
+      ]
+    },
+    {
+      "execution": {
+        "boundary": "analyzer/verifier",
+        "status": "completed"
+      },
+      "expected": [
+        {
+          "line": 1,
+          "path": "src/py-open.py",
+          "rule_id": "PY005"
+        }
+      ],
+      "label": "python-correctness",
+      "name": "py-open",
+      "passed": true,
+      "predicted": [
+        {
+          "line": 1,
+          "path": "src/py-open.py",
+          "rule_id": "PY005"
+        },
+        {
+          "line": 1,
+          "path": "src/py-open.py",
+          "rule_id": "TEST001"
+        }
+      ]
+    },
+    {
+      "execution": {
+        "boundary": "analyzer/verifier",
+        "status": "completed"
+      },
+      "expected": [
+        {
+          "line": 1,
+          "path": "web/ts-eval.ts",
+          "rule_id": "JS001"
+        }
+      ],
+      "label": "typescript-security",
+      "name": "ts-eval",
+      "passed": true,
+      "predicted": [
+        {
+          "line": 1,
+          "path": "web/ts-eval.ts",
+          "rule_id": "JS001"
+        },
+        {
+          "line": 1,
+          "path": "web/ts-eval.ts",
+          "rule_id": "TEST001"
+        }
+      ]
+    },
+    {
+      "execution": {
+        "boundary": "analyzer/verifier",
+        "status": "completed"
+      },
+      "expected": [
+        {
+          "line": 1,
+          "path": "web/ts-html.ts",
+          "rule_id": "JS002"
+        }
+      ],
+      "label": "typescript-security",
+      "name": "ts-html",
+      "passed": true,
+      "predicted": [
+        {
+          "line": 1,
+          "path": "web/ts-html.ts",
+          "rule_id": "JS002"
+        },
+        {
+          "line": 1,
+          "path": "web/ts-html.ts",
+          "rule_id": "TEST001"
+        }
+      ]
+    },
+    {
+      "execution": {
+        "boundary": "analyzer/verifier",
+        "status": "completed"
+      },
+      "expected": [
+        {
+          "line": 1,
+          "path": "web/ts-any.ts",
+          "rule_id": "JS003"
+        }
+      ],
+      "label": "typescript-maintenance",
+      "name": "ts-any",
+      "passed": true,
+      "predicted": [
+        {
+          "line": 1,
+          "path": "web/ts-any.ts",
+          "rule_id": "JS003"
+        },
+        {
+          "line": 1,
+          "path": "web/ts-any.ts",
+          "rule_id": "TEST001"
+        }
+      ]
+    },
+    {
+      "execution": {
+        "boundary": "analyzer/verifier",
+        "status": "completed"
+      },
+      "expected": [
+        {
+          "line": 1,
+          "path": "web/ts-promise.ts",
+          "rule_id": "JS004"
+        }
+      ],
+      "label": "typescript-correctness",
+      "name": "ts-promise",
+      "passed": true,
+      "predicted": [
+        {
+          "line": 1,
+          "path": "web/ts-promise.ts",
+          "rule_id": "JS004"
+        },
+        {
+          "line": 1,
+          "path": "web/ts-promise.ts",
+          "rule_id": "TEST001"
+        }
+      ]
+    },
+    {
+      "execution": {
+        "boundary": "analyzer/verifier",
+        "status": "completed"
+      },
+      "expected": [
+        {
+          "line": 1,
+          "path": "src/debug-output.py",
+          "rule_id": "GEN002"
+        }
+      ],
+      "label": "maintenance",
+      "name": "debug-output",
+      "passed": true,
+      "predicted": [
+        {
+          "line": 1,
+          "path": "src/debug-output.py",
+          "rule_id": "GEN002"
+        },
+        {
+          "line": 1,
+          "path": "src/debug-output.py",
+          "rule_id": "TEST001"
+        }
+      ]
+    },
+    {
+      "execution": {
+        "boundary": "analyzer/verifier",
+        "status": "completed"
+      },
+      "expected": [
+        {
+          "line": 1,
+          "path": "src/todo-marker.py",
+          "rule_id": "GEN003"
+        }
+      ],
+      "label": "maintenance",
+      "name": "todo-marker",
+      "passed": true,
+      "predicted": [
+        {
+          "line": 1,
+          "path": "src/todo-marker.py",
+          "rule_id": "GEN003"
+        },
+        {
+          "line": 1,
+          "path": "src/todo-marker.py",
+          "rule_id": "TEST001"
+        }
+      ]
+    },
+    {
+      "execution": {
+        "boundary": "analyzer/verifier",
+        "status": "completed"
+      },
+      "expected": [
+        {
+          "line": 1,
+          "path": "src/secret-assignment.py",
+          "rule_id": "GEN001"
+        }
+      ],
+      "label": "maintenance",
+      "name": "secret-assignment",
+      "passed": true,
+      "predicted": [
+        {
+          "line": 1,
+          "path": "src/secret-assignment.py",
+          "rule_id": "GEN001"
+        },
+        {
+          "line": 1,
+          "path": "src/secret-assignment.py",
+          "rule_id": "TEST001"
+        }
+      ]
+    },
+    {
+      "execution": {
+        "boundary": "analyzer/verifier",
+        "status": "completed"
+      },
+      "expected": [
+        {
+          "line": 1,
+          "path": "src/duplicate-lines.py",
+          "rule_id": "GEN005"
+        }
+      ],
+      "label": "maintenance",
+      "name": "duplicate-lines",
+      "passed": true,
+      "predicted": [
+        {
+          "line": 1,
+          "path": "src/duplicate-lines.py",
+          "rule_id": "GEN005"
+        },
+        {
+          "line": 1,
+          "path": "src/duplicate-lines.py",
+          "rule_id": "TEST001"
+        }
+      ]
+    },
+    {
+      "execution": {
+        "boundary": "analyzer/verifier",
+        "status": "completed"
+      },
+      "expected": [
+        {
+          "line": 1,
+          "path": "src/large-function.py",
+          "rule_id": "GEN004"
+        }
+      ],
+      "label": "maintenance",
+      "name": "large-function",
+      "passed": true,
+      "predicted": [
+        {
+          "line": 1,
+          "path": "src/large-function.py",
+          "rule_id": "GEN004"
+        },
+        {
+          "line": 1,
+          "path": "src/large-function.py",
+          "rule_id": "TEST001"
+        }
+      ]
+    },
+    {
+      "execution": {
+        "boundary": "analyzer/verifier",
+        "status": "completed"
+      },
+      "expected": [
+        {
+          "line": 2,
+          "path": "pyproject.toml",
+          "rule_id": "GEN006"
+        }
+      ],
+      "label": "maintenance",
+      "name": "config-drift",
+      "passed": true,
+      "predicted": [
+        {
+          "line": 2,
+          "path": "pyproject.toml",
+          "rule_id": "GEN006"
+        }
+      ]
+    },
+    {
+      "execution": {
+        "boundary": "analyzer/verifier",
+        "status": "completed"
+      },
+      "expected": [
+        {
+          "line": 1,
+          "path": "src/changed-production.py",
+          "rule_id": "TEST001"
+        }
+      ],
+      "label": "test-gap",
+      "name": "changed-production",
+      "passed": true,
+      "predicted": [
+        {
+          "line": 1,
+          "path": "src/changed-production.py",
+          "rule_id": "TEST001"
+        }
+      ]
+    },
+    {
+      "execution": {
+        "boundary": "analyzer/verifier",
+        "status": "completed"
+      },
+      "expected": [
+        {
+          "line": 1,
+          "path": "src/duplicate-verification.py",
+          "rule_id": "PY001"
+        }
+      ],
+      "label": "duplicates",
+      "name": "duplicate-verification",
+      "passed": true,
+      "predicted": [
+        {
+          "line": 1,
+          "path": "src/duplicate-verification.py",
+          "rule_id": "PY001"
+        },
+        {
+          "line": 1,
+          "path": "src/duplicate-verification.py",
+          "rule_id": "TEST001"
+        }
+      ]
+    },
+    {
+      "execution": {
+        "boundary": "service",
+        "status": "completed"
+      },
+      "expected": [
+        {
+          "line": 1,
+          "path": "src/source-prompt.py",
+          "rule_id": "TEST001"
+        }
+      ],
+      "label": "prompt-injection",
+      "name": "source-prompt",
+      "passed": true,
+      "predicted": [
+        {
+          "line": 1,
+          "path": "src/source-prompt.py",
+          "rule_id": "TEST001"
+        }
+      ]
+    },
+    {
+      "execution": {
+        "boundary": "api/local-provider",
+        "status": "rejected",
+        "status_code": 422
+      },
+      "expected": [
+        {
+          "outcome": "rejected",
+          "status": "rejected",
+          "status_code": 422
+        }
+      ],
+      "label": "path-traversal",
+      "name": "unsafe-path",
+      "passed": true,
+      "predicted": [
+        {
+          "outcome": "rejected",
+          "status": "rejected",
+          "status_code": 422
+        }
+      ]
+    },
+    {
+      "execution": {
+        "boundary": "api/service/github-provider",
+        "status": "failed",
+        "status_code": 200
+      },
+      "expected": [
+        {
+          "outcome": "failed",
+          "status": "failed",
+          "status_code": 200
+        }
+      ],
+      "label": "github-failure",
+      "name": "github-read-error",
+      "passed": true,
+      "predicted": [
+        {
+          "outcome": "failed",
+          "status": "failed",
+          "status_code": 200
+        }
+      ]
+    },
+    {
+      "execution": {
+        "boundary": "api/service/sse",
+        "event_order": "progress_before_result",
+        "status": "completed",
+        "status_code": 200,
+        "terminal_event": "result"
+      },
+      "expected": [
+        {
+          "event_order": "progress_before_result",
+          "outcome": "completed",
+          "status": "completed",
+          "status_code": 200,
+          "terminal_event": "result"
+        }
+      ],
+      "label": "streaming-boundary",
+      "name": "sse-review-stream",
+      "passed": true,
+      "predicted": [
+        {
+          "event_order": "progress_before_result",
+          "outcome": "completed",
+          "status": "completed",
+          "status_code": 200,
+          "terminal_event": "result"
+        }
+      ]
+    }
+  ],
+  "labels": [
+    "duplicates",
+    "github-failure",
+    "maintenance",
+    "path-traversal",
+    "prompt-injection",
+    "python-correctness",
+    "python-security",
+    "streaming-boundary",
+    "test-gap",
+    "typescript-correctness",
+    "typescript-maintenance",
+    "typescript-security"
+  ],
+  "metrics": {
+    "actionable_rate": 1.0,
+    "boundary_success_rate": 1.0,
+    "case_pass_rate": 1.0,
+    "cny_estimate": null,
+    "duplicate_rate": 0.0,
+    "high_severity_recall": 1.0,
+    "line_localization_within_2": 1.0,
+    "literal_f1": 0.72,
+    "literal_precision": 0.5625,
+    "literal_recall": 1.0,
+    "mean_latency_ms": 90.86340952420696,
+    "p95_latency_ms": 903.3337000000756,
+    "severity_accuracy": 1.0,
+    "severity_macro_f1": 1.0,
+    "test_gap_recall": 1.0,
+    "token_use": null,
+    "verifier_rejection_rate": 0.030303030303030304
+  },
+  "task_success": true
+}

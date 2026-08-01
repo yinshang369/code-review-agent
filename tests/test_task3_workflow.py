@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+import httpx
 
 from code_review_agent.domain import ReviewMode
 from code_review_agent.settings import Settings
@@ -188,3 +189,21 @@ def test_stream_review_yields_progress_before_blocked_work_completes(review_repo
     assert next(stream)[0] == "progress"
     release.set()
     assert next(stream)[0] == "result"
+
+
+def test_github_http_failure_flows_through_service_and_api_without_secret(tmp_path: Path):
+    """A real provider transport failure must become a safe persisted failed review."""
+    from code_review_agent.api import create_app
+    from code_review_agent.service import ReviewService
+    token = "ghp_abcdefghijklmnopqrstuvwxyz1234567890"
+    service = ReviewService(
+        Settings(github_token=token), runtime_root=tmp_path / "runtime",
+        github_transport=httpx.MockTransport(lambda request: httpx.Response(503, json={"message": f"upstream {token}"})),
+    )
+    payload = {"source": {"kind": "github", "url": "https://github.com/acme/widgets/pull/42"}, "mode": "changeset"}
+    response = TestClient(create_app(service)).post("/reviews", json=payload)
+    assert response.status_code == 200 and response.json()["status"] == "failed"
+    result = response.json()
+    assert token not in json.dumps(result)
+    assert token.encode() not in b"".join(path.read_bytes() for path in Path(result["artifact_dir"]).iterdir())
+    assert token.encode() not in (tmp_path / "runtime" / "reviews.sqlite").read_bytes()

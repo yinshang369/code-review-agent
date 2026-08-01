@@ -10,6 +10,8 @@ import json
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
+import httpx
+
 from .domain import Finding, LocalSource, RepositoryFile, ReviewMode
 from .graph import ReviewGraph
 from .metrics import calculate_metrics
@@ -27,11 +29,12 @@ class ReviewRequestError(ValueError):
 class ReviewService:
     """Runs reviews without executing source, using only provider-approved reads."""
 
-    def __init__(self, settings: Settings, *, runtime_root: Path | str = "runtime") -> None:
+    def __init__(self, settings: Settings, *, runtime_root: Path | str = "runtime", github_transport: httpx.BaseTransport | None = None) -> None:
         self.settings = settings
         self.runtime_root = Path(runtime_root)
         self.runtime_root.mkdir(parents=True, exist_ok=True)
         self.store = ReviewStore(self.runtime_root / "reviews.sqlite")
+        self._github_transport = github_transport
         supplement = (
             OpenAICompatibleSupplement(base_url=settings.reviewer_base_url, api_key=settings.reviewer_api_key, model=settings.reviewer_model)
             if settings.reviewer_base_url and settings.reviewer_api_key else None
@@ -168,7 +171,7 @@ class ReviewService:
                 raise ReviewRequestError("GitHub source requires a pull-request URL")
             if base_ref or head_ref:
                 raise ReviewRequestError("GitHub review sources do not accept local Git revisions")
-            return GitHubProvider(self.settings).snapshot(url, mode=mode)
+            return GitHubProvider(self.settings, transport=self._github_transport).snapshot(url, mode=mode)
         raise ReviewRequestError("source kind must be local or github")
 
     def _hydrate_local_text(self, snapshot):

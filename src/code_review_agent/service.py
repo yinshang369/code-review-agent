@@ -103,9 +103,12 @@ class ReviewService:
                 "artifact_dir": str(artifact_dir),
                 "available_test_paths": list(available_test_paths),
                 "test_index_complete": test_index_complete,
+                "reviewed_file_count": len(snapshot.files),
+                "diff_line_count": sum(len(hunk.added_lines) for file in snapshot.files for hunk in file.hunks),
                 "summary": run.summary,
                 "severity_counts": dict(sorted(severity_counts.items())),
                 "risk_counts": risk_counts,
+                "risk_files": sorted({item.path for item in run.verification.accepted if item.severity.value in {"critical", "high"}}),
                 "maintenance_debt": sum(item.category == "maintainability" for item in run.verification.accepted),
                 "findings": [_finding_dict(item) for item in run.verification.accepted],
                 "rejected": [{"finding": _finding_dict(item.finding), "reason": item.reason} for item in run.verification.rejected],
@@ -251,6 +254,11 @@ def _finding_dict(finding: Finding) -> dict[str, Any]:
         "category": finding.category, "confidence": finding.confidence, "impact": finding.impact,
         "recommendation": finding.recommendation, "detector": finding.detector, "rule_id": finding.rule_id,
         "path": finding.path, "line": finding.line, "changed_line": finding.changed_line,
+        "evidence": [
+            {"path": item.path, "line_start": item.line_start, "line_end": item.line_end, "excerpt": item.excerpt}
+            for item in finding.evidence
+        ],
+        "patch_preview": finding.patch_preview,
     }
 
 

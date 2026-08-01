@@ -7,7 +7,9 @@ runtime/
 eval_results/evaluation_*.json
 eval_results/*.json
 frontend/node_modules/
+frontend/.npm-cache/
 frontend/dist/
 frontend/*.tsbuildinfo
 .superpowers/
 task-3-report.md
+task-4-report.md

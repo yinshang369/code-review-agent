@@ -68,6 +68,26 @@ def test_service_runs_visible_graph_persists_artifacts_and_uses_complete_test_in
     assert "eval(user_input)" in (artifact_dir / "diff.patch").read_text(encoding="utf-8")
 
 
+def test_review_result_serializes_finding_evidence_and_remediation_for_workbench(
+    review_repository: Path, tmp_path: Path
+):
+    """Dropping a finding's evidence or remediation makes the review workbench unable to show its card."""
+    result = _service(tmp_path, review_repository.parent).create_review(
+        {"kind": "local", "path": str(review_repository)}, mode=ReviewMode.CHANGESET
+    )
+
+    finding = next(item for item in result["findings"] if item["rule_id"] == "PY001")
+
+    assert finding["evidence"] == [{
+        "path": "src/app.py", "line_start": 1, "line_end": 1, "excerpt": "value = eval(user_input)",
+    }]
+    assert finding["impact"]
+    assert finding["recommendation"]
+    assert result["reviewed_file_count"] == 1
+    assert result["diff_line_count"] == 1
+    assert result["risk_files"] == ["src/app.py"]
+
+
 def test_api_exposes_review_sse_lookup_and_422_404_contracts(review_repository: Path, tmp_path: Path):
     """Changing the declared API shape would break a client or hide stream progress."""
     from code_review_agent.api import create_app

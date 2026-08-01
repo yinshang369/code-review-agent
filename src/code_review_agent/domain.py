@@ -75,6 +75,7 @@ class RepositorySnapshot:
     base_ref: str | None = None
     head_ref: str | None = None
     skipped_files: tuple[str, ...] = ()
+    available_paths: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

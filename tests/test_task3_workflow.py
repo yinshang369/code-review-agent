@@ -111,3 +111,32 @@ def test_evaluation_runs_labeled_cases_and_writes_actual_json(tmp_path: Path):
     assert {"python-security", "typescript-security", "prompt-injection", "path-traversal", "github-failure"} <= set(report["labels"])
     assert output.exists()
     assert json.loads(output.read_text(encoding="utf-8"))["metrics"] == report["metrics"]
+
+
+def test_all_artifacts_redact_a_secret_in_reviewed_source(review_repository: Path, tmp_path: Path):
+    """Writing raw diff or markdown must not bypass the artifact sanitizer."""
+    token = "ghp_abcdefghijklmnopqrstuvwxyz1234567890"
+    (review_repository / "src" / "app.py").write_text(f"token = '{token}'\n", encoding="utf-8")
+    result = _service(tmp_path, review_repository.parent).create_review(
+        {"kind": "local", "path": str(review_repository)}, mode=ReviewMode.CHANGESET
+    )
+    assert token.encode() not in b"".join(path.read_bytes() for path in Path(result["artifact_dir"]).iterdir())
+
+
+def test_trace_exposes_route_and_state_summary_and_comments_keep_location(review_repository: Path, tmp_path: Path):
+    """Trace and persisted comments need enough context for a consumer to use them safely."""
+    service = _service(tmp_path, review_repository.parent)
+    result = service.create_review({"kind": "local", "path": str(review_repository)}, mode=ReviewMode.CHANGESET)
+    assert all("next_node" in event and "state_keys" in event for event in result["trace"])
+    comments = service.draft_comments(result["id"])
+    assert comments and {"path", "line", "rule_id", "body"} <= comments[0].keys()
+
+
+def test_online_supplement_uses_its_own_rule_and_rejects_unchanged_lines():
+    """An LLM must not impersonate deterministic rules or comment outside a changeset."""
+    from code_review_agent.diff_parser import parse_unified_diff
+    from code_review_agent.reviewer import OpenAICompatibleSupplement
+    file = parse_unified_diff("diff --git a/src/a.py b/src/a.py\n--- a/src/a.py\n+++ b/src/a.py\n@@ -1,2 +1,2 @@\n old = 1\n+new = 2\n")[0]
+    file = file.__class__(path=file.path, patch=file.patch, hunks=file.hunks, content="old = 1\nnew = 2\n")
+    findings = OpenAICompatibleSupplement._parse({"findings": [{"rule_id": "PY001", "path": "src/a.py", "line": 2}, {"rule_id": "PY001", "path": "src/a.py", "line": 1}]}, (file,))
+    assert len(findings) == 1 and findings[0].rule_id == "LLM001" and findings[0].detector == "openai_compatible_supplement"

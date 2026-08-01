@@ -74,6 +74,7 @@ class ReviewStore:
             CREATE TABLE IF NOT EXISTS draft_comments (
                 id INTEGER PRIMARY KEY, review_id INTEGER NOT NULL REFERENCES reviews(id),
                 finding_id INTEGER NOT NULL REFERENCES findings(id), body TEXT NOT NULL,
+                path TEXT, line INTEGER, rule_id TEXT,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
             CREATE TABLE IF NOT EXISTS events (
@@ -86,6 +87,9 @@ class ReviewStore:
             );
             """
         )
+        for column, declaration in (("path", "TEXT"), ("line", "INTEGER"), ("rule_id", "TEXT")):
+            if column not in {row[1] for row in self._connection.execute("PRAGMA table_info(draft_comments)")}:
+                self._connection.execute(f"ALTER TABLE draft_comments ADD COLUMN {column} {declaration}")
         self._connection.commit()
 
     def create_review(self, *, repository: str, mode: str, metadata: Mapping[str, Any] | None = None) -> int:
@@ -129,11 +133,11 @@ class ReviewStore:
         )
         return finding_id
 
-    def add_draft_comment(self, review_id: int, finding_id: int, body: str) -> int:
+    def add_draft_comment(self, review_id: int, finding_id: int, body: str, *, path: str = "", line: int = 0, rule_id: str = "") -> int:
         with self._lock:
             cursor = self._connection.execute(
-                "INSERT INTO draft_comments(review_id, finding_id, body) VALUES (?, ?, ?)",
-                (review_id, finding_id, _redact(body)),
+                "INSERT INTO draft_comments(review_id, finding_id, body, path, line, rule_id) VALUES (?, ?, ?, ?, ?, ?)",
+                (review_id, finding_id, _redact(body), _redact(path), line, _redact(rule_id)),
             )
             self._connection.commit()
             return int(cursor.lastrowid)
@@ -189,7 +193,7 @@ class ReviewStore:
     def list_draft_comments(self, review_id: int) -> tuple[dict[str, Any], ...]:
         with self._lock:
             rows = self._connection.execute(
-                "SELECT id, finding_id, body, created_at FROM draft_comments WHERE review_id = ? ORDER BY id",
+                "SELECT id, finding_id, body, path, line, rule_id, created_at FROM draft_comments WHERE review_id = ? ORDER BY id",
                 (review_id,),
             ).fetchall()
         return tuple(dict(row) for row in rows)

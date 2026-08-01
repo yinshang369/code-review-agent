@@ -152,6 +152,8 @@ class ReviewGraph:
             "node": node,
             "status": status,
             "metadata": metadata,
+            "state_keys": sorted(key for key in state if key not in {"callback", "trace"}),
+            "next_node": {"run": "scope_planner", "scope_planner": "context_collector", "context_collector": "correctness", "correctness": "security", "security": "maintainability", "maintainability": "testing", "testing": "verifier", "verifier": "reporter", "reporter": "end"}.get(node, "end"),
         }
         state["trace"].append(event)
         callback = state.get("callback")

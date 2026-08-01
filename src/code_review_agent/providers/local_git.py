@@ -105,6 +105,7 @@ class LocalGitProvider:
             "ls-files": (("-z",), ("--others", "--exclude-standard", "-z")),
             "diff": None,
             "show": None,
+            "ls-tree": None,
             "rev-parse": None,
         }
         if command not in allowed:
@@ -124,6 +125,19 @@ class LocalGitProvider:
         if completed.returncode != 0 and not allow_failure:
             raise LocalRepositoryError(f"Git {command} failed")
         return completed.stdout.decode("utf-8", errors="replace") if text or command != "show" else completed.stdout
+
+    def read_file_at_ref(self, repository: Path | str, ref: str, path: str) -> str | None:
+        repo = self._resolve_repository(repository)
+        if not _SAFE_REF.fullmatch(ref) or ".." in path or path.startswith(("/", "\\")):
+            raise LocalRepositoryError("invalid historical file reference")
+        data = self._run(repo, "show", f"{ref}:{path}", allow_failure=True)
+        return data.decode("utf-8") if isinstance(data, bytes) else data
+
+    def list_paths_at_ref(self, repository: Path | str, ref: str) -> tuple[str, ...]:
+        repo = self._resolve_repository(repository)
+        if not _SAFE_REF.fullmatch(ref):
+            raise LocalRepositoryError("invalid Git revision")
+        return tuple(filter(None, self._run(repo, "ls-tree", "-r", "-z", "--name-only", ref, text=True).split("\0")))
 
     def _working_tree_candidates(self, repo: Path) -> tuple[tuple[RepositoryFile, ...], list[str]]:
         untracked, skipped = self._new_file_patches(repo, self._list_untracked_files(repo))

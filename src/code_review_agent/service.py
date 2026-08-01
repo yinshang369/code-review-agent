@@ -69,7 +69,7 @@ class ReviewService:
             finding_ids = self.store.save_verification(review_id, run.verification)
             comments = []
             for finding_id, comment in zip(finding_ids, run.draft_comments):
-                comment_id = self.store.add_draft_comment(review_id, finding_id, comment["body"])
+                comment_id = self.store.add_draft_comment(review_id, finding_id, comment["body"], path=comment["path"], line=comment["line"], rule_id=comment["rule_id"])
                 comments.append({"id": comment_id, **comment})
             metrics = asdict(calculate_metrics(
                 run.verification.accepted,
@@ -159,9 +159,15 @@ class ReviewService:
         if not isinstance(snapshot.source, LocalSource):
             return snapshot
         root = snapshot.source.path.resolve()
+        provider = LocalGitProvider(self.settings)
         hydrated: list[RepositoryFile] = []
         for file in snapshot.files:
             candidate = (root / file.path).resolve()
+            if snapshot.head_ref:
+                historical = provider.read_file_at_ref(root, snapshot.head_ref, file.path)
+                if historical is not None:
+                    hydrated.append(replace(file, content=historical))
+                    continue
             if not _within(candidate, root) or not candidate.is_file() or candidate.stat().st_size > MAX_FILE_BYTES:
                 hydrated.append(file)
                 continue
@@ -174,6 +180,8 @@ class ReviewService:
     def _available_test_paths(self, snapshot) -> tuple[str, ...]:
         if isinstance(snapshot.source, LocalSource):
             root = snapshot.source.path.resolve()
+            if snapshot.head_ref:
+                return tuple(sorted(path for path in LocalGitProvider(self.settings).list_paths_at_ref(root, snapshot.head_ref) if _is_test_path(path)))
             paths = []
             for candidate in root.rglob("*"):
                 if not candidate.is_file() or not _within(candidate.resolve(), root):
@@ -182,14 +190,14 @@ class ReviewService:
                 if _is_test_path(relative):
                     paths.append(relative)
             return tuple(sorted(paths))
-        return tuple(sorted(file.path for file in snapshot.files if _is_test_path(file.path)))
+        return tuple(sorted(path for path in (snapshot.available_paths or tuple(file.path for file in snapshot.files)) if _is_test_path(path)))
 
     def _write_artifacts(self, directory: Path, snapshot, result: dict[str, Any], run) -> None:
         self._write_json(directory / "scope.json", {"repository": snapshot.repository, "mode": snapshot.mode.value, "files": [file.path for file in snapshot.files], "skipped_files": list(snapshot.skipped_files)})
-        (directory / "diff.patch").write_text("\n".join(file.patch for file in snapshot.files), encoding="utf-8")
+        self._write_text(directory / "diff.patch", "\n".join(file.patch for file in snapshot.files))
         self._write_json(directory / "findings.jsonl", result["findings"], lines=True)
         self._write_json(directory / "verifier.json", {"accepted": result["findings"], "rejected": result["rejected"]})
-        (directory / "draft_review.md").write_text(run.summary + "\n".join(f"\n### {item['path']}:{item['line']}\n\n{item['body']}\n" for item in result["draft_comments"]), encoding="utf-8")
+        self._write_text(directory / "draft_review.md", run.summary + "\n".join(f"\n### {item['path']}:{item['line']}\n\n{item['body']}\n" for item in result["draft_comments"]))
         self._write_json(directory / "metrics.json", result["metrics"])
         self._write_json(directory / "trace.jsonl", result["trace"], lines=True)
         self._write_json(directory / "result.json", result)
@@ -203,6 +211,10 @@ class ReviewService:
                     destination.write(json.dumps(item, sort_keys=True, default=str) + "\n")
             else:
                 json.dump(safe, destination, sort_keys=True, indent=2, default=str)
+
+    @staticmethod
+    def _write_text(path: Path, value: str) -> None:
+        path.write_text(sanitize_value(value), encoding="utf-8")
 
 
 def _finding_dict(finding: Finding) -> dict[str, Any]:

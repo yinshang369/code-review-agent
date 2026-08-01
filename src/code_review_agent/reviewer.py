@@ -7,7 +7,7 @@ from typing import Any
 
 import httpx
 
-from .analyzers import _RULES
+from .analyzers import _RULES, _changed_lines
 from .domain import Evidence, Finding, RepositoryFile
 
 
@@ -32,12 +32,15 @@ class OpenAICompatibleSupplement:
         sources = {file.path: (file.content or "").splitlines() for file in files}
         findings: list[Finding] = []
         for item in payload.get("findings", []) if isinstance(payload, dict) else []:
-            if not isinstance(item, dict) or item.get("rule_id") not in _RULES:
+            if not isinstance(item, dict):
                 continue
             path, line = item.get("path"), item.get("line")
             if not isinstance(path, str) or not isinstance(line, int) or line < 1 or line > len(sources.get(path, ())):
                 continue
-            rule = _RULES[item["rule_id"]]
+            file = next(file for file in files if file.path == path)
+            if line not in _changed_lines(file):
+                continue
+            rule = _RULES["LLM001"]
             excerpt = sources[path][line - 1]
-            findings.append(Finding(title=rule.title, message=f"{rule.title}: {excerpt.strip()}", severity=rule.severity, evidence=(Evidence(path, line, line, excerpt.strip()),), category=rule.category, confidence=rule.confidence, impact=rule.impact, recommendation=rule.recommendation, detector="openai_compatible_supplement", rule_id=rule.rule_id, changed_line=True))
+            findings.append(Finding(title=rule.title, message=f"{rule.title}: {excerpt.strip()}", severity=rule.severity, evidence=(Evidence(path, line, line, excerpt.strip()),), category=rule.category, confidence=rule.confidence, impact=rule.impact, recommendation=rule.recommendation, detector=rule.detector, rule_id=rule.rule_id, changed_line=True))
         return tuple(findings)

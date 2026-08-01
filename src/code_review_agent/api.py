@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from queue import Queue
+from threading import Thread
 from typing import Annotated, Literal
 
 from fastapi import FastAPI, HTTPException
@@ -58,16 +60,21 @@ def create_app(service: ReviewService | None = None) -> FastAPI:
 
     @application.post("/reviews/stream")
     def review_stream(payload: _ReviewPayload) -> StreamingResponse:
-        events: list[dict] = []
-        result = review_service.create_review(
-            payload.source.model_dump(), mode=payload.mode, base_ref=payload.base_ref,
-            head_ref=payload.head_ref, uncommitted=payload.uncommitted, on_event=events.append,
-        )
-
         def event_source():
-            for event in events:
-                yield f"event: progress\ndata: {json.dumps(event, separators=(',', ':'))}\n\n"
-            yield f"event: result\ndata: {json.dumps(result, separators=(',', ':'))}\n\n"
+            queue: Queue[tuple[str, dict]] = Queue()
+            def work() -> None:
+                result = review_service.create_review(
+                    payload.source.model_dump(), mode=payload.mode, base_ref=payload.base_ref,
+                    head_ref=payload.head_ref, uncommitted=payload.uncommitted,
+                    on_event=lambda event: queue.put(("progress", event)),
+                )
+                queue.put(("result", result))
+            Thread(target=work, daemon=True).start()
+            while True:
+                name, event = queue.get()
+                yield f"event: {name}\ndata: {json.dumps(event, separators=(',', ':'))}\n\n"
+                if name == "result":
+                    return
 
         return StreamingResponse(event_source(), media_type="text/event-stream")
 

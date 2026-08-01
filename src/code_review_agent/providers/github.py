@@ -27,6 +27,7 @@ class GitHubProviderError(ValueError):
 class _GitTree:
     blob_sizes: dict[str, int]
     truncated: bool
+    paths: tuple[str, ...]
 
 
 class GitHubProvider:
@@ -73,6 +74,7 @@ class GitHubProvider:
             base_ref=base,
             head_ref=head,
             skipped_files=tuple(skipped),
+            available_paths=head_tree.paths,
         )
 
     def _parse_pr_url(self, value: str) -> GitHubPullRequestSource:
@@ -135,7 +137,7 @@ class GitHubProvider:
             size = entry.get("size")
             if isinstance(path, str) and isinstance(size, int) and not isinstance(size, bool) and size >= 0:
                 sizes[path] = size
-        return _GitTree(blob_sizes=sizes, truncated=payload["truncated"])
+        return _GitTree(blob_sizes=sizes, truncated=payload["truncated"], paths=tuple(sizes))
 
     def _limited_files(
         self, raw_files: list[dict], head_tree: _GitTree, base_tree: _GitTree | None

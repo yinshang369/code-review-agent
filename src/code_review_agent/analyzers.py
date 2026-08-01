@@ -33,6 +33,7 @@ class _Rule:
 
 
 _RULES = {
+    "LLM001": _Rule("LLM001", "llm_supplement", FindingSeverity.LOW, 0.5, "Supplemental review observation", "A reviewer identified a change worth checking.", "Validate the observation against the changed source.", "openai_compatible_supplement"),
     "PY001": _Rule("PY001", "security", FindingSeverity.HIGH, 0.95, "Dynamic code execution", "Untrusted input can execute arbitrary Python.", "Replace eval/exec with a constrained parser or explicit dispatch.", "python_ast"),
     "PY002": _Rule("PY002", "security", FindingSeverity.HIGH, 0.95, "Shell command enabled", "Shell parsing can turn input into command injection.", "Pass an argument list with shell=False.", "python_ast"),
     "PY003": _Rule("PY003", "reliability", FindingSeverity.MEDIUM, 0.9, "Broad exception handler", "Unexpected failures may be hidden.", "Catch the narrow exception types that can be handled.", "python_ast"),

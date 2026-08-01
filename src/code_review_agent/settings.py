@@ -9,6 +9,7 @@ from pathlib import Path
 class Settings:
     allowed_roots: tuple[Path, ...] = ()
     runtime_root: Path = Path("runtime")
+    instance_id: str = "unconfigured"
     github_token: str | None = None
     reviewer_base_url: str | None = None
     reviewer_api_key: str | None = None
@@ -24,6 +25,7 @@ class Settings:
         return cls(
             allowed_roots=roots,
             runtime_root=Path(os.environ.get("CODE_REVIEW_RUNTIME_ROOT") or "runtime"),
+            instance_id=os.environ.get("CODE_REVIEW_INSTANCE_ID") or "unconfigured",
             github_token=os.environ.get("GITHUB_TOKEN") or None,
             reviewer_base_url=os.environ.get("CODE_REVIEW_REVIEWER_BASE_URL") or None,
             reviewer_api_key=os.environ.get("CODE_REVIEW_REVIEWER_API_KEY") or None,

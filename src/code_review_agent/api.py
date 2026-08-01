@@ -51,7 +51,7 @@ def create_app(service: ReviewService | None = None) -> FastAPI:
 
     @application.get("/health")
     def health() -> dict[str, str]:
-        return {"status": "ok"}
+        return {"status": "ok", "instance_id": settings.instance_id}
 
     @application.post("/reviews")
     def reviews(payload: _ReviewPayload) -> dict:

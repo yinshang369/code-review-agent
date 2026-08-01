@@ -14,6 +14,21 @@ def test_environment_runtime_root_is_available_to_default_application(monkeypatc
     assert settings.runtime_root == Path("custom-runtime")
 
 
+def test_health_reports_configured_instance_id(monkeypatch, tmp_path: Path):
+    """A health response without this process's ID could let an old server impersonate a fresh start."""
+    from fastapi.testclient import TestClient
+
+    from code_review_agent.api import create_app
+
+    monkeypatch.setenv("CODE_REVIEW_INSTANCE_ID", "fresh-instance-123")
+    monkeypatch.setenv("CODE_REVIEW_RUNTIME_ROOT", str(tmp_path / "runtime"))
+
+    response = TestClient(create_app()).get("/health")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok", "instance_id": "fresh-instance-123"}
+
+
 def test_cli_review_uses_configured_runtime_root(monkeypatch, tmp_path: Path):
     """Dropping runtime_root from the CLI service would split CLI and API review records."""
     from code_review_agent.__main__ import main

@@ -27,14 +27,27 @@ function Get-Executable([string]$Name) {
     return $command.Source
 }
 
-function Get-ProcessRecord([System.Diagnostics.Process]$Process, [string]$Role, [int]$Port) {
+function Get-ProcessRecord([System.Diagnostics.Process]$Process, [string]$Role, [int]$Port, [string]$InstanceId) {
     $Process.Refresh()
     return @{
         pid = $Process.Id
         role = $Role
         port = $Port
+        instance_id = $InstanceId
         executable_path = [IO.Path]::GetFullPath($Process.Path)
         start_time_utc = $Process.StartTime.ToUniversalTime().ToString('o')
+    }
+}
+
+function Assert-TcpPortAvailable([int]$Port, [string]$Role) {
+    $client = [System.Net.Sockets.TcpClient]::new()
+    try {
+        $task = $client.ConnectAsync('127.0.0.1', $Port)
+        if ($task.Wait(500) -and $task.Status -eq [System.Threading.Tasks.TaskStatus]::RanToCompletion) {
+            throw "$Role port $Port is already in use. Stop the owner before starting Code Review Agent."
+        }
+    } finally {
+        $client.Dispose()
     }
 }
 
@@ -80,6 +93,8 @@ try {
     Pop-Location
 }
 
+Assert-TcpPortAvailable $BackendPort 'Backend'
+Assert-TcpPortAvailable $FrontendPort 'Frontend'
 New-Item -ItemType Directory -Force -Path $runtime | Out-Null
 if (Test-Path -LiteralPath $pidFile -PathType Leaf) {
     & (Join-Path $PSScriptRoot 'Stop-CodeReviewAgent.ps1')
@@ -87,11 +102,13 @@ if (Test-Path -LiteralPath $pidFile -PathType Leaf) {
 }
 
 $env:VITE_API_TARGET = "http://127.0.0.1:$BackendPort"
+$instanceId = [guid]::NewGuid().ToString('N')
+$env:CODE_REVIEW_INSTANCE_ID = $instanceId
 $backend = $null
 $frontend = $null
 try {
     $backend = Start-Process -FilePath $python -ArgumentList @('-m', 'uvicorn', 'code_review_agent.api:app', '--app-dir', 'src', '--host', '127.0.0.1', '--port', "$BackendPort") -WorkingDirectory $root -WindowStyle Hidden -PassThru
-    $frontend = Start-Process -FilePath $node -ArgumentList @('.\node_modules\vite\bin\vite.js', '--host', '127.0.0.1', '--port', "$FrontendPort") -WorkingDirectory $frontendRoot -WindowStyle Hidden -PassThru
+    $frontend = Start-Process -FilePath $node -ArgumentList @('.\node_modules\vite\bin\vite.js', '--host', '127.0.0.1', '--port', "$FrontendPort", '--strictPort') -WorkingDirectory $frontendRoot -WindowStyle Hidden -PassThru
 
     $deadline = [datetime]::UtcNow.AddSeconds(20)
     $healthy = $false
@@ -99,8 +116,11 @@ try {
         if ($null -eq (Get-Process -Id $backend.Id -ErrorAction SilentlyContinue)) { throw 'Backend exited before becoming healthy.' }
         if ($null -eq (Get-Process -Id $frontend.Id -ErrorAction SilentlyContinue)) { throw 'Frontend exited before becoming healthy.' }
         try {
-            $response = Invoke-WebRequest -Uri "http://127.0.0.1:$BackendPort/health" -UseBasicParsing -TimeoutSec 1
-            if ($response.StatusCode -eq 200) { $healthy = $true; break }
+            $backendHealth = Invoke-WebRequest -Uri "http://127.0.0.1:$BackendPort/health" -UseBasicParsing -TimeoutSec 1
+            $frontendHealth = Invoke-WebRequest -Uri "http://127.0.0.1:$FrontendPort/health" -UseBasicParsing -TimeoutSec 1
+            $backendPayload = $backendHealth.Content | ConvertFrom-Json
+            $frontendPayload = $frontendHealth.Content | ConvertFrom-Json
+            if ($backendHealth.StatusCode -eq 200 -and $frontendHealth.StatusCode -eq 200 -and $backendPayload.instance_id -eq $instanceId -and $frontendPayload.instance_id -eq $instanceId) { $healthy = $true; break }
         } catch {
             # The server may still be starting; retry until the deadline.
         }
@@ -109,8 +129,8 @@ try {
     if (-not $healthy) { throw 'Backend health endpoint did not return HTTP 200 before the startup deadline.' }
 
     @{
-        backend = Get-ProcessRecord $backend 'backend' $BackendPort
-        frontend = Get-ProcessRecord $frontend 'frontend' $FrontendPort
+        backend = Get-ProcessRecord $backend 'backend' $BackendPort $instanceId
+        frontend = Get-ProcessRecord $frontend 'frontend' $FrontendPort $instanceId
     } | ConvertTo-Json | Set-Content -LiteralPath $pidFile -Encoding utf8
 } catch {
     Stop-FreshProcess $frontend

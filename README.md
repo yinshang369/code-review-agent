@@ -16,7 +16,7 @@ Copy-Item .env.example .env
 
 Set `CODE_REVIEW_ALLOWED_ROOTS` in `.env` to the parent directory of repositories you intend to inspect. Separate multiple roots with `;` on Windows or `:` on POSIX; do not use an overly broad directory. `CODE_REVIEW_RUNTIME_ROOT` controls the shared SQLite/artifact directory for both CLI and API. Leave reviewer settings blank for deterministic offline operation. GitHub PR reading additionally needs a least-privilege `GITHUB_TOKEN` with access to the target repository.
 
-Start both local servers (the script checks dependencies and imports the local `src` package first, then waits for backend `/health` and verifies both processes remain alive before recording their PID, executable path, UTC start time, fixed role, and port):
+Start both local servers (the script rejects occupied TCP ports, checks dependencies and imports the local `src` package first, then waits for matching backend and Vite-proxied `/health` responses from a fresh random `CODE_REVIEW_INSTANCE_ID` before recording their PID, executable path, UTC start time, fixed role, port, and instance ID):
 
 ```powershell
 .\scripts\Start-CodeReviewAgent.ps1

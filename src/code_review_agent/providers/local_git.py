@@ -50,11 +50,13 @@ class LocalGitProvider:
             # Status is intentionally collected through Git, never a shell, so a caller cannot
             # influence the command line and future progress reporting has a safe source.
             self._run(repo, "status", "--short")
-            diff_args = ("--no-ext-diff", "--unified=3")
+            diff_args = ("--no-ext-diff", "--no-textconv", "--unified=3")
             if base_ref and head_ref:
                 diff_args += (base_ref, head_ref, "--")
             else:
-                diff_args += ("--",)
+                # Comparing HEAD to the working tree includes both index and
+                # unstaged edits in one deduplicated patch.
+                diff_args += ("HEAD", "--")
             changed, skipped = self._limited_diff_files(
                 repo, parse_unified_diff(self._run(repo, "diff", *diff_args)), head_ref
             )
@@ -164,7 +166,11 @@ class LocalGitProvider:
             if name in existing or _should_skip_path(name) or not _is_within(candidate, repo):
                 skipped.append(name)
                 continue
-            if not candidate.is_file() or candidate.stat().st_size > MAX_FILE_BYTES:
+            if (
+                not candidate.is_file()
+                or candidate.stat().st_size > MAX_FILE_BYTES
+                or _is_binary_file(candidate)
+            ):
                 skipped.append(name)
                 continue
             if len(files) >= remaining:
@@ -191,3 +197,9 @@ def _should_skip_path(path: str) -> bool:
         or name.endswith(_COMPRESSED_SUFFIXES)
         or name.endswith((".min.js", ".min.css", ".map", ".generated.py"))
     )
+
+
+def _is_binary_file(path: Path) -> bool:
+    """Detect binary content without loading a review-sized file into memory."""
+    with path.open("rb") as source:
+        return b"\0" in source.read(8_192)

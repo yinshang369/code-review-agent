@@ -10,7 +10,7 @@ import httpx
 from ..diff_parser import parse_unified_diff
 from ..domain import GitHubPullRequestSource, RepositoryFile, RepositorySnapshot, ReviewMode
 from ..settings import Settings
-from .local_git import MAX_DIFF_LINES, MAX_FILES, _should_skip_path
+from .local_git import MAX_DIFF_LINES, MAX_FILE_BYTES, MAX_FILES, _should_skip_path
 
 
 _PR_URL = re.compile(
@@ -108,7 +108,15 @@ class GitHubProvider:
         for raw in raw_files:
             path = raw.get("filename")
             patch = raw.get("patch")
-            if not isinstance(path, str) or not isinstance(patch, str) or _should_skip_path(path):
+            size = raw.get("size")
+            if (
+                not isinstance(path, str)
+                or not isinstance(patch, str)
+                or not isinstance(size, int)
+                or isinstance(size, bool)
+                or size > MAX_FILE_BYTES
+                or _should_skip_path(path)
+            ):
                 if isinstance(path, str):
                     skipped.append(path)
                 continue
@@ -117,7 +125,15 @@ class GitHubProvider:
             if len(files) >= MAX_FILES or diff_lines + patch_lines > MAX_DIFF_LINES:
                 skipped.append(path)
                 continue
-            files.append(parsed)
+            files.append(
+                RepositoryFile(
+                    path=parsed.path,
+                    patch=parsed.patch,
+                    hunks=parsed.hunks,
+                    size_bytes=size,
+                    is_binary=parsed.is_binary,
+                )
+            )
             diff_lines += patch_lines
         return tuple(files), skipped
 

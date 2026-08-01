@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections import Counter
+from queue import Queue
+from threading import Thread
 from dataclasses import asdict, replace
 import json
 from pathlib import Path
@@ -104,6 +106,7 @@ class ReviewService:
             self._write_artifacts(artifact_dir, snapshot, result, run)
             self.store.update_review_metadata(review_id, {"status": "completed", "artifact_dir": str(artifact_dir)})
             return sanitize_value(result)
+
         except Exception as error:
             event = {"sequence": len(trace) + 1, "timestamp": _timestamp(), "node": "run", "status": "failed", "metadata": {"error": str(error)}}
             persist_event(event)
@@ -115,6 +118,19 @@ class ReviewService:
             self._write_json(artifact_dir / "result.json", result)
             self.store.update_review_metadata(review_id, {"status": "failed", "artifact_dir": str(artifact_dir)})
             return sanitize_value(result)
+
+    def stream_review(self, source: Mapping[str, Any], **kwargs: Any):
+        """Yield progress as the worker runs, rather than buffering a completed review."""
+        queue: Queue[tuple[str, dict[str, Any]]] = Queue()
+        def worker() -> None:
+            result = self.create_review(source, on_event=lambda event: queue.put(("progress", event)), **kwargs)
+            queue.put(("result", result))
+        Thread(target=worker, daemon=True).start()
+        while True:
+            item = queue.get()
+            yield item
+            if item[0] == "result":
+                return
 
     def get_review(self, review_id: int) -> dict[str, Any]:
         record = self.store.get_review(review_id)

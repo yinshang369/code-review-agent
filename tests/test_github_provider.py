@@ -28,7 +28,6 @@ def github_transport(request: httpx.Request) -> httpx.Response:
                     "additions": 1,
                     "deletions": 0,
                     "changes": 1,
-                    "size": 23,
                     "blob_url": "https://github.com/acme/widgets/blob/head-sha/src/app.py",
                     "raw_url": "https://raw.githubusercontent.com/acme/widgets/head-sha/src/app.py",
                     "contents_url": "https://api.github.com/repos/acme/widgets/contents/src/app.py?ref=head-sha",
@@ -36,10 +35,30 @@ def github_transport(request: httpx.Request) -> httpx.Response:
                 }
             ],
         )
+    if request.url.path == "/repos/acme/widgets/git/trees/head-sha":
+        assert request.url.params["recursive"] == "1"
+        return httpx.Response(
+            200,
+            json={
+                "sha": "head-sha",
+                "url": "https://api.github.com/repos/acme/widgets/git/trees/head-sha",
+                "truncated": False,
+                "tree": [
+                    {
+                        "path": "src/app.py",
+                        "mode": "100644",
+                        "type": "blob",
+                        "sha": "file-sha",
+                        "size": 23,
+                        "url": "https://api.github.com/repos/acme/widgets/git/blobs/file-sha",
+                    }
+                ],
+            },
+        )
     return httpx.Response(404, json={"message": "Not Found", "documentation_url": "https://docs.github.com/rest"})
 
 
-def github_file(filename: str, *, size: int = 23) -> dict[str, object]:
+def github_file(filename: str) -> dict[str, object]:
     return {
         "sha": f"sha-{filename}",
         "filename": filename,
@@ -47,7 +66,6 @@ def github_file(filename: str, *, size: int = 23) -> dict[str, object]:
         "additions": 1,
         "deletions": 0,
         "changes": 1,
-        "size": size,
         "blob_url": f"https://github.com/acme/widgets/blob/head-sha/{filename}",
         "raw_url": f"https://raw.githubusercontent.com/acme/widgets/head-sha/{filename}",
         "contents_url": f"https://api.github.com/repos/acme/widgets/contents/{filename}?ref=head-sha",
@@ -95,12 +113,30 @@ def test_api_errors_do_not_expose_the_server_side_token():
     assert "secret-token" not in str(error.value)
 
 
-def test_github_snapshot_skips_a_file_larger_than_one_megabyte():
-    """Ignoring the API's file size would exceed the per-file review limit."""
+def test_github_snapshot_uses_head_tree_blob_sizes_for_the_one_megabyte_limit():
+    """Ignoring the head tree would include the oversized standard PR file."""
+    tree_requests: list[str] = []
+
     def transport(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/pulls/42"):
             return httpx.Response(200, json=github_metadata())
-        return httpx.Response(200, json=[github_file("src/too_large.py", size=1_000_001)])
+        if request.url.path.endswith("/pulls/42/files"):
+            return httpx.Response(
+                200, json=[github_file("src/normal.py"), github_file("src/too_large.py")]
+            )
+        tree_requests.append(request.url.params["recursive"])
+        return httpx.Response(
+            200,
+            json={
+                "sha": "head-sha",
+                "url": "https://api.github.com/repos/acme/widgets/git/trees/head-sha",
+                "truncated": False,
+                "tree": [
+                    {"path": "src/normal.py", "mode": "100644", "type": "blob", "sha": "normal", "size": 23, "url": "https://api.github.com/blob/normal"},
+                    {"path": "src/too_large.py", "mode": "100644", "type": "blob", "sha": "large", "size": 1_000_001, "url": "https://api.github.com/blob/large"},
+                ],
+            },
+        )
 
     provider = GitHubProvider(
         Settings(github_token="server-only-token"), transport=httpx.MockTransport(transport)
@@ -108,8 +144,38 @@ def test_github_snapshot_skips_a_file_larger_than_one_megabyte():
 
     snapshot = provider.snapshot("https://github.com/acme/widgets/pull/42", mode=ReviewMode.CHANGESET)
 
-    assert snapshot.files == ()
+    assert tree_requests == ["1"]
+    assert [file.path for file in snapshot.files] == ["src/normal.py"]
     assert snapshot.skipped_files == ("src/too_large.py",)
+
+
+def test_github_snapshot_keeps_tree_mapped_files_when_tree_is_truncated():
+    """Treating a truncated tree as complete would accept an unknown-size file."""
+    def transport(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/pulls/42"):
+            return httpx.Response(200, json=github_metadata())
+        if request.url.path.endswith("/pulls/42/files"):
+            return httpx.Response(200, json=[github_file("src/known.py"), github_file("src/missing.py")])
+        return httpx.Response(
+            200,
+            json={
+                "sha": "head-sha",
+                "url": "https://api.github.com/repos/acme/widgets/git/trees/head-sha",
+                "truncated": True,
+                "tree": [
+                    {"path": "src/known.py", "mode": "100644", "type": "blob", "sha": "known", "size": 21, "url": "https://api.github.com/blob/known"}
+                ],
+            },
+        )
+
+    provider = GitHubProvider(
+        Settings(github_token="server-only-token"), transport=httpx.MockTransport(transport)
+    )
+
+    snapshot = provider.snapshot("https://github.com/acme/widgets/pull/42", mode=ReviewMode.CHANGESET)
+
+    assert [file.path for file in snapshot.files] == ["src/known.py"]
+    assert snapshot.skipped_files == ("src/missing.py",)
 
 
 def test_github_snapshot_follows_files_pagination_before_applying_limits():
@@ -119,6 +185,18 @@ def test_github_snapshot_follows_files_pagination_before_applying_limits():
     def transport(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/pulls/42"):
             return httpx.Response(200, json=github_metadata())
+        if request.url.path.endswith("/git/trees/head-sha"):
+            return httpx.Response(
+                200,
+                json={
+                    "sha": "head-sha",
+                    "url": "https://api.github.com/repos/acme/widgets/git/trees/head-sha",
+                    "truncated": False,
+                    "tree": [
+                        {"path": "src/page_two.py", "mode": "100644", "type": "blob", "sha": "page-two", "size": 23, "url": "https://api.github.com/blob/page-two"}
+                    ],
+                },
+            )
         requested_pages.append(request.url.params["page"])
         if request.url.params["page"] == "1":
             return httpx.Response(200, json=[github_file(f"vendor/lib_{index}.py") for index in range(100)])

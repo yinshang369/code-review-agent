@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 from pathlib import Path
 import re
 import subprocess
@@ -50,16 +51,16 @@ class LocalGitProvider:
             # Status is intentionally collected through Git, never a shell, so a caller cannot
             # influence the command line and future progress reporting has a safe source.
             self._run(repo, "status", "--short")
-            diff_args = ("--no-ext-diff", "--no-textconv", "--unified=3")
             if base_ref and head_ref:
-                diff_args += (base_ref, head_ref, "--")
+                diff_args = ("--no-ext-diff", "--no-textconv", "--unified=3", base_ref, head_ref, "--")
+                candidates = parse_unified_diff(self._run(repo, "diff", *diff_args))
             else:
-                # Comparing HEAD to the working tree includes both index and
-                # unstaged edits in one deduplicated patch.
-                diff_args += ("HEAD", "--")
-            changed, skipped = self._limited_diff_files(
-                repo, parse_unified_diff(self._run(repo, "diff", *diff_args)), head_ref
+                candidates, untracked_skipped = self._working_tree_candidates(repo)
+                skipped.extend(untracked_skipped)
+            changed, diff_skipped = self._limited_diff_files(
+                repo, candidates, head_ref
             )
+            skipped.extend(diff_skipped)
 
         files = list(changed)
         if mode in (ReviewMode.MAINTENANCE, ReviewMode.COMBINED):
@@ -91,10 +92,17 @@ class LocalGitProvider:
             raise LocalRepositoryError("invalid Git revision")
         return self._run(repo, "rev-parse", "--verify", f"{ref}^{{commit}}", text=True).strip()
 
-    def _run(self, repo: Path, command: str, *arguments: str, text: bool = False) -> str | bytes:
+    def _run(
+        self,
+        repo: Path,
+        command: str,
+        *arguments: str,
+        text: bool = False,
+        allow_failure: bool = False,
+    ) -> str | bytes:
         allowed = {
             "status": ("--short",),
-            "ls-files": ("-z",),
+            "ls-files": (("-z",), ("--others", "--exclude-standard", "-z")),
             "diff": None,
             "show": None,
             "rev-parse": None,
@@ -102,7 +110,9 @@ class LocalGitProvider:
         if command not in allowed:
             raise LocalRepositoryError("Git command is not allowlisted")
         fixed_arguments = allowed[command]
-        if fixed_arguments is not None and tuple(arguments) != fixed_arguments:
+        if command == "ls-files" and tuple(arguments) not in fixed_arguments:
+            raise LocalRepositoryError("Git arguments are not allowlisted")
+        if command != "ls-files" and fixed_arguments is not None and tuple(arguments) != fixed_arguments:
             raise LocalRepositoryError("Git arguments are not allowlisted")
         completed = subprocess.run(
             [_GIT_EXECUTABLE, command, *arguments],
@@ -111,9 +121,67 @@ class LocalGitProvider:
             capture_output=True,
             check=False,
         )
-        if completed.returncode != 0:
+        if completed.returncode != 0 and not allow_failure:
             raise LocalRepositoryError(f"Git {command} failed")
         return completed.stdout.decode("utf-8", errors="replace") if text or command != "show" else completed.stdout
+
+    def _working_tree_candidates(self, repo: Path) -> tuple[tuple[RepositoryFile, ...], list[str]]:
+        untracked, skipped = self._new_file_patches(repo, self._list_untracked_files(repo))
+        if not self._has_head(repo):
+            tracked, tracked_skipped = self._new_file_patches(repo, self._list_tracked_files(repo))
+            return tracked + untracked, tracked_skipped + skipped
+        diff_args = ("--no-ext-diff", "--no-textconv", "--unified=3", "HEAD", "--")
+        tracked = parse_unified_diff(self._run(repo, "diff", *diff_args))
+        return tracked + untracked, skipped
+
+    def _has_head(self, repo: Path) -> bool:
+        result = self._run(
+            repo, "rev-parse", "--verify", "HEAD^{commit}", text=True, allow_failure=True
+        )
+        return bool(result.strip())
+
+    def _list_tracked_files(self, repo: Path) -> tuple[str, ...]:
+        return tuple(filter(None, self._run(repo, "ls-files", "-z", text=True).split("\0")))
+
+    def _list_untracked_files(self, repo: Path) -> tuple[str, ...]:
+        return tuple(
+            filter(
+                None,
+                self._run(repo, "ls-files", "--others", "--exclude-standard", "-z", text=True).split("\0"),
+            )
+        )
+
+    def _new_file_patches(
+        self, repo: Path, names: tuple[str, ...]
+    ) -> tuple[tuple[RepositoryFile, ...], list[str]]:
+        files: list[RepositoryFile] = []
+        skipped: list[str] = []
+        for name in names:
+            candidate = (repo / name).resolve()
+            if (
+                _should_skip_path(name)
+                or not _is_within(candidate, repo)
+                or not candidate.is_file()
+                or candidate.stat().st_size > MAX_FILE_BYTES
+                or _is_binary_file(candidate)
+            ):
+                skipped.append(name)
+                continue
+            try:
+                contents = candidate.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                skipped.append(name)
+                continue
+            patch = (
+                f"diff --git a/{name} b/{name}\nnew file mode 100644\n"
+                + "".join(
+                    difflib.unified_diff(
+                        [], contents.splitlines(keepends=True), fromfile="/dev/null", tofile=f"b/{name}"
+                    )
+                )
+            )
+            files.extend(parse_unified_diff(patch))
+        return tuple(files), skipped
 
     def _limited_diff_files(
         self, repo: Path, candidates: tuple[RepositoryFile, ...], head_ref: str | None

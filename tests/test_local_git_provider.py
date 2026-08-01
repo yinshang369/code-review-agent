@@ -62,6 +62,35 @@ def test_working_tree_snapshot_includes_staged_and_unstaged_edits(repository: Pa
     assert "+value += 1" in snapshot.files[0].patch
 
 
+def test_working_tree_snapshot_includes_normal_repository_untracked_files(repository: Path):
+    """Ignoring Git's untracked listing would drop this new review file."""
+    (repository / "src" / "new_file.py").write_text("answer = 42\n", encoding="utf-8")
+
+    snapshot = provider_for(repository.parent).snapshot(
+        repository, mode=ReviewMode.CHANGESET
+    )
+
+    assert [file.path for file in snapshot.files] == ["src/new_file.py"]
+    assert snapshot.files[0].hunks[0].added_lines == (1,)
+    assert "+answer = 42" in snapshot.files[0].patch
+
+
+def test_unborn_repository_snapshot_includes_untracked_file_without_head(tmp_path: Path):
+    """Always diffing HEAD makes a newly initialized repository unusable."""
+    repository = tmp_path / "allowed" / "unborn"
+    repository.mkdir(parents=True)
+    git(repository, "init")
+    (repository / "first.py").write_text("first = True\n", encoding="utf-8")
+
+    snapshot = provider_for(repository.parent).snapshot(
+        repository, mode=ReviewMode.CHANGESET
+    )
+
+    assert [file.path for file in snapshot.files] == ["first.py"]
+    assert snapshot.files[0].hunks[0].added_lines == (1,)
+    assert snapshot.files[0].patch.startswith("diff --git a/first.py b/first.py\n")
+
+
 def test_working_tree_diff_does_not_run_a_configured_textconv(repository: Path):
     """Removing --no-textconv would let a repository-configured program run."""
     marker = repository / "textconv-ran.txt"

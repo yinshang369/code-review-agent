@@ -47,8 +47,9 @@ class GitHubProvider:
         metadata = self._get_json(prefix)
         base = _nested_string(metadata, "base", "sha")
         head = _nested_string(metadata, "head", "sha")
+        blob_sizes = self._head_blob_sizes(source.owner, source.repository, head)
         raw_files = self._get_paginated_files(f"{prefix}/files")
-        files, skipped = self._limited_files(raw_files)
+        files, skipped = self._limited_files(raw_files, blob_sizes)
         return RepositorySnapshot(
             source=source,
             mode=mode,
@@ -101,14 +102,32 @@ class GitHubProvider:
                 return all_files
             page += 1
 
-    def _limited_files(self, raw_files: list[dict]) -> tuple[tuple[RepositoryFile, ...], list[str]]:
+    def _head_blob_sizes(self, owner: str, repository: str, head: str) -> dict[str, int]:
+        payload = self._get_json(
+            f"/repos/{owner}/{repository}/git/trees/{head}", params={"recursive": 1}
+        )
+        if not isinstance(payload, dict) or not isinstance(payload.get("tree"), list):
+            raise GitHubProviderError("GitHub API returned an invalid tree response")
+        sizes: dict[str, int] = {}
+        for entry in payload["tree"]:
+            if not isinstance(entry, dict) or entry.get("type") != "blob":
+                continue
+            path = entry.get("path")
+            size = entry.get("size")
+            if isinstance(path, str) and isinstance(size, int) and not isinstance(size, bool) and size >= 0:
+                sizes[path] = size
+        return sizes
+
+    def _limited_files(
+        self, raw_files: list[dict], blob_sizes: dict[str, int]
+    ) -> tuple[tuple[RepositoryFile, ...], list[str]]:
         files: list[RepositoryFile] = []
         skipped: list[str] = []
         diff_lines = 0
         for raw in raw_files:
             path = raw.get("filename")
             patch = raw.get("patch")
-            size = raw.get("size")
+            size = blob_sizes.get(path) if isinstance(path, str) else None
             if (
                 not isinstance(path, str)
                 or not isinstance(patch, str)

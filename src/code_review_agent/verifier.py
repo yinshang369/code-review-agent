@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 
-from .analyzers import _RULES, _content
+from .analyzers import _RULES, _source_lines
 from .domain import Finding, RepositoryFile
 
 
@@ -25,7 +25,7 @@ class FindingVerifier:
     """Verifies only supplied snapshot text and never reads a repository path."""
 
     def __init__(self, files: Iterable[RepositoryFile]) -> None:
-        self._sources = {file.path: _content(file).splitlines() for file in files}
+        self._sources = {file.path: _source_lines(file) for file in files}
 
     def verify(self, findings: Iterable[Finding]) -> VerificationResult:
         accepted: list[Finding] = []
@@ -63,15 +63,18 @@ class FindingVerifier:
             )
         ):
             return "missing actionable fields"
+        for evidence in finding.evidence:
+            lines = self._sources.get(evidence.path)
+            if lines is None:
+                return "evidence file does not exist"
+            if evidence.line_start < 1 or evidence.line_end < evidence.line_start or any(
+                line not in lines for line in range(evidence.line_start, evidence.line_end + 1)
+            ):
+                return "evidence line does not exist"
+            excerpt = "\n".join(lines[line] for line in range(evidence.line_start, evidence.line_end + 1)).strip()
+            if excerpt != evidence.excerpt.strip():
+                return "evidence quote does not match source"
         evidence = finding.evidence[0]
-        lines = self._sources.get(evidence.path)
-        if lines is None:
-            return "evidence file does not exist"
-        if evidence.line_start < 1 or evidence.line_end < evidence.line_start or evidence.line_end > len(lines):
-            return "evidence line does not exist"
-        excerpt = "\n".join(lines[evidence.line_start - 1 : evidence.line_end]).strip()
-        if excerpt != evidence.excerpt.strip():
-            return "evidence quote does not match source"
         if any(
             prior.rule_id == finding.rule_id
             and prior.path == evidence.path

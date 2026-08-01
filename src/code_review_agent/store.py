@@ -20,6 +20,16 @@ _SECRET_ASSIGNMENT = re.compile(
     r"(?P<prefix>\b(?:api[_-]?key|secret|password|token|credential)\b\s*[:=]\s*['\"]?)(?P<value>[^\s'\";,]+)(?P<suffix>['\"]?)",
     re.IGNORECASE,
 )
+_SECRET_TEXT = re.compile(
+    r"(?ix)"
+    r"(?:authorization\s*:\s*(?:bearer\s+)?[^\s,;]+)"
+    r"|(?:\bbearer\s+[A-Za-z0-9._-]{12,})"
+    r"|(?:\bgh[pousr]_[A-Za-z0-9]{20,}\b)"
+    r"|(?:\bgithub_pat_[A-Za-z0-9_]{20,}\b)"
+    r"|(?:\bsk-(?:proj-)?[A-Za-z0-9_-]{16,}\b)"
+    r"|(?:\bAIza[A-Za-z0-9_-]{20,}\b)"
+    r"|(?:\b[A-Za-z0-9_-]{40,}\b)"
+)
 
 
 class ReviewStore:
@@ -175,4 +185,5 @@ def _without_secrets(value: Any) -> Any:
 def _redact(value: str | None) -> str | None:
     if value is None:
         return None
-    return _SECRET_ASSIGNMENT.sub(r"\g<prefix>[redacted]\g<suffix>", value)
+    assigned = _SECRET_ASSIGNMENT.sub(r"\g<prefix>[redacted]\g<suffix>", value)
+    return _SECRET_TEXT.sub("[redacted]", assigned)

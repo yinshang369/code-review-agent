@@ -128,7 +128,7 @@ def test_analyzers_detect_size_duplicates_config_drift_and_missing_changed_tests
     docs = changed_file("README.md", "Documentation only\n")
     unrelated_test = changed_file("tests/test_unrelated.py", "def test_other():\n    assert True\n")
 
-    findings = analyze_files((production, config, docs, unrelated_test))
+    findings = analyze_files((production, config, docs, unrelated_test), available_test_paths=())
     rules = {finding.rule_id for finding in findings}
 
     assert {"GEN004", "GEN005", "GEN006", "TEST001"} <= rules

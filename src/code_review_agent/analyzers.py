@@ -50,7 +50,9 @@ _RULES = {
 }
 
 
-def analyze_files(files: Iterable[RepositoryFile]) -> tuple[Finding, ...]:
+def analyze_files(
+    files: Iterable[RepositoryFile], *, available_test_paths: Iterable[str] | None = None
+) -> tuple[Finding, ...]:
     """Analyze supplied text only; no repository files are opened or executed."""
     materialized = tuple(files)
     findings: list[Finding] = []
@@ -58,18 +60,25 @@ def analyze_files(files: Iterable[RepositoryFile]) -> tuple[Finding, ...]:
         if file.is_binary:
             continue
         content = _content(file)
-        if file.path.endswith(_PYTHON_SUFFIXES):
+        source_lines = _source_lines(file)
+        if file.path.endswith(_PYTHON_SUFFIXES) and file.content is not None:
             findings.extend(_analyze_python(file, content))
         if file.path.endswith(_JAVASCRIPT_SUFFIXES):
-            findings.extend(_analyze_javascript(file, content))
-        findings.extend(_analyze_general(file, content))
-    findings.extend(_analyze_test_gaps(materialized))
+            findings.extend(_analyze_javascript(file, source_lines))
+        findings.extend(_analyze_general(file, source_lines))
+    findings.extend(_analyze_test_gaps(materialized, available_test_paths))
     return tuple(findings)
 
 
 def _content(file: RepositoryFile) -> str:
     if file.content is not None:
         return file.content
+    return "\n".join(_source_lines(file).values())
+
+
+def _source_lines(file: RepositoryFile) -> dict[int, str]:
+    if file.content is not None:
+        return dict(enumerate(file.content.splitlines(), start=1))
     current: dict[int, str] = {}
     for parsed in parse_unified_diff(file.patch, fallback_path=file.path):
         lines = parsed.patch.splitlines()
@@ -84,7 +93,7 @@ def _content(file: RepositoryFile) -> str:
             elif not line.startswith("-") and not line.startswith("\\") and line_number:
                 current[line_number] = line
                 line_number += 1
-    return "\n".join(text for _, text in sorted(current.items()))
+    return current
 
 
 def _changed_lines(file: RepositoryFile) -> set[int]:
@@ -119,6 +128,14 @@ def _analyze_python(file: RepositoryFile, content: str) -> list[Finding]:
         return []
     lines = content.splitlines()
     parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
+    closed_handles = {
+        (_scope(node, parents), node.func.value.id)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "close"
+        and isinstance(node.func.value, ast.Name)
+    }
     findings: list[Finding] = []
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -140,8 +157,17 @@ def _analyze_python(file: RepositoryFile, content: str) -> list[Finding]:
                 for keyword in node.keywords
             ):
                 findings.append(_finding("PY002", file, node.lineno, lines[node.lineno - 1]))
-            if name == "open" and not _inside_with(node, parents):
-                findings.append(_finding("PY005", file, node.lineno, lines[node.lineno - 1]))
+            if name == "open" and not _inside_open_with(node, parents):
+                parent = parents.get(node)
+                handle = (
+                    parent.targets[0].id
+                    if isinstance(parent, ast.Assign)
+                    and len(parent.targets) == 1
+                    and isinstance(parent.targets[0], ast.Name)
+                    else None
+                )
+                if handle is None or (_scope(node, parents), handle) not in closed_handles:
+                    findings.append(_finding("PY005", file, node.lineno, lines[node.lineno - 1]))
     return findings
 
 
@@ -154,18 +180,27 @@ def _call_name(node: ast.expr) -> str:
     return ""
 
 
-def _inside_with(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> bool:
+def _inside_open_with(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> bool:
     current = node
     while current in parents:
         current = parents[current]
-        if isinstance(current, (ast.With, ast.AsyncWith)):
-            return True
+        if isinstance(current, ast.withitem):
+            return any(candidate is node for candidate in ast.walk(current.context_expr))
     return False
 
 
-def _analyze_javascript(file: RepositoryFile, content: str) -> list[Finding]:
+def _scope(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> ast.AST:
+    current = node
+    while current in parents:
+        current = parents[current]
+        if isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.Module)):
+            return current
+    return current
+
+
+def _analyze_javascript(file: RepositoryFile, source_lines: dict[int, str]) -> list[Finding]:
     findings: list[Finding] = []
-    for line_number, line in enumerate(content.splitlines(), start=1):
+    for line_number, line in source_lines.items():
         if re.search(r"\beval\s*\(", line):
             findings.append(_finding("JS001", file, line_number, line))
         if re.search(r"\b(?:innerHTML|dangerouslySetInnerHTML)\b", line):
@@ -177,10 +212,10 @@ def _analyze_javascript(file: RepositoryFile, content: str) -> list[Finding]:
     return findings
 
 
-def _analyze_general(file: RepositoryFile, content: str) -> list[Finding]:
+def _analyze_general(file: RepositoryFile, source_lines: dict[int, str]) -> list[Finding]:
     findings: list[Finding] = []
-    lines = content.splitlines()
-    for line_number, line in enumerate(lines, start=1):
+    lines = list(source_lines.values())
+    for line_number, line in source_lines.items():
         if re.search(r"\b(?:api[_-]?key|secret|password|token)\b\s*[:=]\s*['\"]", line, re.IGNORECASE):
             findings.append(_finding("GEN001", file, line_number, line))
         if re.search(r"\b(?:print|console\.log|debugger)\s*\(?", line):
@@ -188,20 +223,25 @@ def _analyze_general(file: RepositoryFile, content: str) -> list[Finding]:
         if re.search(r"\b(?:TODO|FIXME)\b", line, re.IGNORECASE):
             findings.append(_finding("GEN003", file, line_number, line))
     repeated = Counter(line.strip() for line in lines if line.strip() and not line.lstrip().startswith(("#", "//")))
-    for line_number, line in enumerate(lines, start=1):
+    for line_number, line in source_lines.items():
         if repeated[line.strip()] >= 3:
             findings.append(_finding("GEN005", file, line_number, line))
             break
     if file.path.rsplit("/", 1)[-1] in _CONFIG_NAMES:
-        values = re.findall(r"(?:line-length|printWidth)\s*[:=]\s*(\d+)", content)
+        values = re.findall(r"(?:line-length|printWidth)\s*[:=]\s*(\d+)", "\n".join(lines))
         if len(set(values)) > 1:
-            line_number = next(index for index, line in enumerate(lines, 1) if re.search(r"(?:line-length|printWidth)", line))
-            findings.append(_finding("GEN006", file, line_number, lines[line_number - 1]))
+            line_number, line = next((number, text) for number, text in source_lines.items() if re.search(r"(?:line-length|printWidth)", text))
+            findings.append(_finding("GEN006", file, line_number, line))
     return findings
 
 
-def _analyze_test_gaps(files: tuple[RepositoryFile, ...]) -> list[Finding]:
-    test_paths = {file.path.replace("\\", "/").casefold() for file in files if _is_test_path(file.path)}
+def _analyze_test_gaps(
+    files: tuple[RepositoryFile, ...], available_test_paths: Iterable[str] | None
+) -> list[Finding]:
+    if available_test_paths is None:
+        return []
+    test_paths = {path.replace("\\", "/").casefold() for path in available_test_paths}
+    test_paths.update(file.path.replace("\\", "/").casefold() for file in files if _is_test_path(file.path))
     findings: list[Finding] = []
     for file in files:
         normalized = file.path.replace("\\", "/")
@@ -211,7 +251,7 @@ def _analyze_test_gaps(files: tuple[RepositoryFile, ...]) -> list[Finding]:
         has_corresponding_test = any(stem in path for path in test_paths)
         if not has_corresponding_test:
             line = min(_changed_lines(file))
-            excerpt = _line_at(_content(file), line)
+            excerpt = _source_lines(file).get(line, "changed production code").strip()
             findings.append(_finding("TEST001", file, line, excerpt))
     return findings
 

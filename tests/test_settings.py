@@ -1,4 +1,6 @@
 from pathlib import Path
+import subprocess
+import sys
 
 from code_review_agent.settings import Settings
 
@@ -10,3 +12,27 @@ def test_environment_runtime_root_is_available_to_default_application(monkeypatc
     settings = Settings.from_environment()
 
     assert settings.runtime_root == Path("custom-runtime")
+
+
+def test_cli_review_uses_configured_runtime_root(monkeypatch, tmp_path: Path):
+    """Dropping runtime_root from the CLI service would split CLI and API review records."""
+    from code_review_agent.__main__ import main
+
+    allowed = tmp_path / "allowed"
+    repository = allowed / "demo"
+    repository.mkdir(parents=True)
+    subprocess.run(["git", "init"], cwd=repository, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "test@example.invalid"], cwd=repository, check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=repository, check=True)
+    (repository / "app.py").write_text("value = eval(user_input)\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=repository, check=True)
+    subprocess.run(["git", "commit", "-m", "initial"], cwd=repository, check=True, capture_output=True)
+    (repository / "app.py").write_text("value = eval(user_input)\n# changed\n", encoding="utf-8")
+    runtime = tmp_path / "cli-runtime"
+    monkeypatch.setenv("CODE_REVIEW_ALLOWED_ROOTS", str(allowed))
+    monkeypatch.setenv("CODE_REVIEW_RUNTIME_ROOT", str(runtime))
+    monkeypatch.setattr(sys, "argv", ["code-review-agent", "review", "local", str(repository)])
+
+    assert main() == 0
+    assert (runtime / "reviews.sqlite").is_file()
+    assert any((runtime / "artifacts").iterdir())

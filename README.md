@@ -14,15 +14,15 @@ npm --prefix frontend ci
 Copy-Item .env.example .env
 ```
 
-Set `CODE_REVIEW_ALLOWED_ROOTS` in `.env` to the parent directory of repositories you intend to inspect. Do not use an overly broad directory. Leave reviewer settings blank for deterministic offline operation. GitHub PR reading additionally needs a least-privilege `GITHUB_TOKEN` with access to the target repository.
+Set `CODE_REVIEW_ALLOWED_ROOTS` in `.env` to the parent directory of repositories you intend to inspect. Separate multiple roots with `;` on Windows or `:` on POSIX; do not use an overly broad directory. `CODE_REVIEW_RUNTIME_ROOT` controls the shared SQLite/artifact directory for both CLI and API. Leave reviewer settings blank for deterministic offline operation. GitHub PR reading additionally needs a least-privilege `GITHUB_TOKEN` with access to the target repository.
 
-Start both local servers (the script checks dependencies first and writes only its own PIDs to `runtime/processes.json`):
+Start both local servers (the script checks dependencies and imports the local `src` package first, then waits for backend `/health` and verifies both processes remain alive before recording their PID, executable path, UTC start time, fixed role, and port):
 
 ```powershell
 .\scripts\Start-CodeReviewAgent.ps1
 ```
 
-Open `http://127.0.0.1:5173`. Vite proxies `/health`, `/reviews`, `/repositories`, and `/evaluations` to FastAPI on port 8000. Stop only the processes started by that PID file:
+Open `http://127.0.0.1:5173`. Vite proxies `/health`, `/reviews`, `/repositories`, and `/evaluations` to the `VITE_API_TARGET` supplied by the start script (default `http://127.0.0.1:8000`; it follows `-BackendPort`). Stop only processes whose current executable path and UTC start time exactly match the PID record; a mismatch is warned about and retained rather than terminated:
 
 ```powershell
 .\scripts\Stop-CodeReviewAgent.ps1

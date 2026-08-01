@@ -32,7 +32,8 @@ def main() -> int:
     if args.command == "evaluation":
         print(json.dumps(run_evaluation(output_path=Path(args.output)), indent=2))
         return 0
-    service = ReviewService(Settings.from_environment())
+    settings = Settings.from_environment()
+    service = ReviewService(settings, runtime_root=settings.runtime_root)
     source = {"kind": args.source, "path": args.path} if args.source == "local" else {"kind": "github", "url": args.url}
     result = service.create_review(source, mode=args.mode, base_ref=getattr(args, "base", None), head_ref=getattr(args, "head", None), uncommitted=getattr(args, "uncommitted", True))
     print(json.dumps(result, indent=2))

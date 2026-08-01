@@ -1,14 +1,16 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 
+const apiTarget = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.VITE_API_TARGET || 'http://127.0.0.1:8000'
+
 export default defineConfig({
   plugins: [vue()],
   server: {
     proxy: {
-      '/health': 'http://127.0.0.1:8000',
-      '/reviews': 'http://127.0.0.1:8000',
-      '/repositories': 'http://127.0.0.1:8000',
-      '/evaluations': 'http://127.0.0.1:8000',
+      '/health': apiTarget,
+      '/reviews': apiTarget,
+      '/repositories': apiTarget,
+      '/evaluations': apiTarget,
     },
   },
 })

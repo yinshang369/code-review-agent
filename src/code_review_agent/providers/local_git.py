@@ -1,0 +1,193 @@
+"""Safe, read-only collection of local Git repository snapshots."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import re
+import subprocess
+
+from ..diff_parser import parse_unified_diff
+from ..domain import LocalSource, RepositoryFile, RepositorySnapshot, ReviewMode
+from ..settings import Settings
+
+
+MAX_FILES = 80
+MAX_DIFF_LINES = 6_000
+MAX_FILE_BYTES = 1_000_000
+_GIT_EXECUTABLE = "git"
+_SAFE_REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/@^-]*$")
+_COMPRESSED_SUFFIXES = (".zip", ".gz", ".bz2", ".xz", ".7z", ".rar", ".tar", ".tgz")
+
+
+class LocalRepositoryError(ValueError):
+    """A local source is invalid or cannot be read with the safe Git subset."""
+
+
+class LocalGitProvider:
+    """Creates snapshots using a fixed Git executable and allowlisted arguments only."""
+
+    def __init__(self, settings: Settings) -> None:
+        self._allowed_roots = tuple(root.expanduser().resolve() for root in settings.allowed_roots)
+
+    def snapshot(
+        self,
+        repository: Path | str,
+        *,
+        mode: ReviewMode,
+        base_ref: str | None = None,
+        head_ref: str | None = None,
+    ) -> RepositorySnapshot:
+        repo = self._resolve_repository(repository)
+        if (base_ref is None) != (head_ref is None):
+            raise LocalRepositoryError("base_ref and head_ref must be supplied together")
+        if base_ref and head_ref:
+            base_ref = self._resolve_ref(repo, base_ref)
+            head_ref = self._resolve_ref(repo, head_ref)
+
+        changed: tuple[RepositoryFile, ...] = ()
+        skipped: list[str] = []
+        if mode in (ReviewMode.CHANGESET, ReviewMode.COMBINED):
+            # Status is intentionally collected through Git, never a shell, so a caller cannot
+            # influence the command line and future progress reporting has a safe source.
+            self._run(repo, "status", "--short")
+            diff_args = ("--no-ext-diff", "--unified=3")
+            if base_ref and head_ref:
+                diff_args += (base_ref, head_ref, "--")
+            else:
+                diff_args += ("--",)
+            changed, skipped = self._limited_diff_files(
+                repo, parse_unified_diff(self._run(repo, "diff", *diff_args)), head_ref
+            )
+
+        files = list(changed)
+        if mode in (ReviewMode.MAINTENANCE, ReviewMode.COMBINED):
+            existing = {file.path for file in files}
+            maintenance, maintenance_skipped = self._maintenance_files(repo, MAX_FILES - len(files), existing)
+            files.extend(maintenance)
+            skipped.extend(maintenance_skipped)
+
+        return RepositorySnapshot(
+            source=LocalSource(repo),
+            mode=mode,
+            files=tuple(files),
+            repository=repo.name,
+            base_ref=base_ref,
+            head_ref=head_ref,
+            skipped_files=tuple(skipped),
+        )
+
+    def _resolve_repository(self, repository: Path | str) -> Path:
+        candidate = Path(repository).expanduser().resolve()
+        if not self._allowed_roots or not any(_is_within(candidate, root) for root in self._allowed_roots):
+            raise LocalRepositoryError("repository path is outside configured allowed roots")
+        if not candidate.is_dir() or not (candidate / ".git").exists():
+            raise LocalRepositoryError("repository path must exist and contain .git")
+        return candidate
+
+    def _resolve_ref(self, repo: Path, ref: str) -> str:
+        if not _SAFE_REF.fullmatch(ref) or ".." in ref or ref.startswith("-"):
+            raise LocalRepositoryError("invalid Git revision")
+        return self._run(repo, "rev-parse", "--verify", f"{ref}^{{commit}}", text=True).strip()
+
+    def _run(self, repo: Path, command: str, *arguments: str, text: bool = False) -> str | bytes:
+        allowed = {
+            "status": ("--short",),
+            "ls-files": ("-z",),
+            "diff": None,
+            "show": None,
+            "rev-parse": None,
+        }
+        if command not in allowed:
+            raise LocalRepositoryError("Git command is not allowlisted")
+        fixed_arguments = allowed[command]
+        if fixed_arguments is not None and tuple(arguments) != fixed_arguments:
+            raise LocalRepositoryError("Git arguments are not allowlisted")
+        completed = subprocess.run(
+            [_GIT_EXECUTABLE, command, *arguments],
+            cwd=repo,
+            shell=False,
+            capture_output=True,
+            check=False,
+        )
+        if completed.returncode != 0:
+            raise LocalRepositoryError(f"Git {command} failed")
+        return completed.stdout.decode("utf-8", errors="replace") if text or command != "show" else completed.stdout
+
+    def _limited_diff_files(
+        self, repo: Path, candidates: tuple[RepositoryFile, ...], head_ref: str | None
+    ) -> tuple[tuple[RepositoryFile, ...], list[str]]:
+        files: list[RepositoryFile] = []
+        skipped: list[str] = []
+        diff_lines = 0
+        for file in candidates:
+            if file.is_binary or _should_skip_path(file.path):
+                skipped.append(file.path)
+                continue
+            size = self._size_for_changed_file(repo, file.path, head_ref)
+            if size is not None and size > MAX_FILE_BYTES:
+                skipped.append(file.path)
+                continue
+            patch_lines = file.patch.count("\n")
+            if len(files) >= MAX_FILES or diff_lines + patch_lines > MAX_DIFF_LINES:
+                skipped.append(file.path)
+                continue
+            files.append(
+                RepositoryFile(
+                    path=file.path,
+                    patch=file.patch,
+                    hunks=file.hunks,
+                    size_bytes=size,
+                    is_binary=file.is_binary,
+                )
+            )
+            diff_lines += patch_lines
+        return tuple(files), skipped
+
+    def _size_for_changed_file(self, repo: Path, relative_path: str, head_ref: str | None) -> int | None:
+        candidate = (repo / relative_path).resolve()
+        if _is_within(candidate, repo) and candidate.is_file():
+            return candidate.stat().st_size
+        if head_ref:
+            return len(self._run(repo, "show", f"{head_ref}:{relative_path}"))
+        return None
+
+    def _maintenance_files(
+        self, repo: Path, remaining: int, existing: set[str]
+    ) -> tuple[tuple[RepositoryFile, ...], list[str]]:
+        if remaining <= 0:
+            return (), []
+        names = self._run(repo, "ls-files", "-z", text=True).split("\0")
+        files: list[RepositoryFile] = []
+        skipped: list[str] = []
+        for name in filter(None, names):
+            candidate = (repo / name).resolve()
+            if name in existing or _should_skip_path(name) or not _is_within(candidate, repo):
+                skipped.append(name)
+                continue
+            if not candidate.is_file() or candidate.stat().st_size > MAX_FILE_BYTES:
+                skipped.append(name)
+                continue
+            if len(files) >= remaining:
+                skipped.append(name)
+                continue
+            files.append(RepositoryFile(path=name, size_bytes=candidate.stat().st_size))
+        return tuple(files), skipped
+
+
+def _is_within(candidate: Path, root: Path) -> bool:
+    try:
+        candidate.relative_to(root)
+        return True
+    except ValueError:
+        return False
+
+
+def _should_skip_path(path: str) -> bool:
+    normalized = path.replace("\\", "/").casefold()
+    parts = normalized.split("/")
+    name = parts[-1]
+    return (
+        any(part in {"vendor", "node_modules", "dist", "build", "generated"} for part in parts)
+        or name.endswith(_COMPRESSED_SUFFIXES)
+        or name.endswith((".min.js", ".min.css", ".map", ".generated.py"))
+    )

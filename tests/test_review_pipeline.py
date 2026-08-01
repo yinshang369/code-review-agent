@@ -83,7 +83,7 @@ def test_python_analyzer_reports_stable_ast_rules_with_precise_evidence():
         "handle = open('data.txt')\n",
     )
 
-    findings = analyze_files((file,))
+    findings = analyze_files((file,), available_test_paths=())
     by_rule = {finding.rule_id: finding for finding in findings}
 
     assert set(by_rule) >= {"PY001", "PY002", "PY003", "PY004", "PY005"}
@@ -107,7 +107,7 @@ def test_typescript_and_general_analyzers_cover_risky_maintenance_patterns():
         "console.log(api_key); // TODO remove\n",
     )
 
-    findings = analyze_files((file,))
+    findings = analyze_files((file,), available_test_paths=())
     by_rule = {finding.rule_id: finding for finding in findings}
 
     assert set(by_rule) >= {"JS001", "JS002", "JS003", "JS004", "GEN001", "GEN002", "GEN003"}

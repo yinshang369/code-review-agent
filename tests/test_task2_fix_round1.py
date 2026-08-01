@@ -27,7 +27,7 @@ def test_diff_only_provider_shape_keeps_real_lines_across_multiple_hunks():
     assert by_rule["GEN001"].changed_line is True
     assert by_rule["GEN002"].evidence[0].line_start == 32
     assert by_rule["GEN002"].changed_line is True
-    assert "PY001" not in by_rule
+    assert by_rule["PY001"].line == 33
 
 
 def test_verifier_rejects_a_candidate_when_any_evidence_item_is_invalid():
@@ -57,7 +57,7 @@ def test_open_rule_requires_with_open_and_recognizes_same_scope_close():
         content="with lock:\n    leaky = open('leaky.txt')\nhandle = open('safe.txt')\nhandle.close()\nwith open('also-safe.txt') as source:\n    source.read()\n",
     )
 
-    findings = [finding for finding in analyze_files((file,)) if finding.rule_id == "PY005"]
+    findings = [finding for finding in analyze_files((file,), available_test_paths=()) if finding.rule_id == "PY005"]
 
     assert [(finding.line, finding.evidence_quote) for finding in findings] == [(2, "leaky = open('leaky.txt')")]
 
@@ -100,3 +100,73 @@ def test_store_never_persists_bearer_or_known_provider_tokens(tmp_path):
     database = (tmp_path / "reviews.sqlite").read_bytes().decode("utf-8", "ignore")
     assert secret not in database
     assert bearer not in database
+
+
+def test_diff_only_python_fallback_reports_explicit_rules_at_real_hunk_lines():
+    """Skipping all Python checks for partial hunks would hide unambiguous dangerous additions."""
+    from code_review_agent.analyzers import analyze_files
+
+    patch = """diff --git a/src/worker.py b/src/worker.py
+--- a/src/worker.py
++++ b/src/worker.py
+@@ -40,1 +44,3 @@
+ context = 1
++result = eval(payload)
++subprocess.run(command, shell=True)
++except:
+"""
+    file = parse_unified_diff(patch)[0]
+
+    findings = analyze_files((file,), available_test_paths=())
+    by_rule = {finding.rule_id: finding for finding in findings}
+
+    assert by_rule["PY001"].line == 45
+    assert by_rule["PY002"].line == 46
+    assert by_rule["PY003"].line == 47
+    assert all(finding.changed_line for finding in by_rule.values())
+
+
+def test_store_redacts_common_and_high_entropy_tokens_from_raw_sqlite(tmp_path):
+    """Listing only a few providers would leave novel provider and high-entropy tokens persisted."""
+    from code_review_agent.store import ReviewStore
+    from code_review_agent.verifier import VerificationResult
+
+    tokens = ("glpat-abcdefghijklmnopqrst", "xox" + "b-" + "0" * 12 + "-" + "a" * 16, "AbcD1234EfGh5678")
+    finding = Finding(
+        title=tokens[0], message=tokens[1], severity=FindingSeverity.HIGH,
+        evidence=(Evidence("src/app.py", 1, 1, tokens[2]),), category="security", confidence=0.9,
+        impact=tokens[0], recommendation=tokens[1], detector="general_heuristic", rule_id="GEN001",
+        changed_line=True, patch_preview=tokens[2],
+    )
+    store = ReviewStore(tmp_path / "reviews.sqlite")
+    review_id = store.create_review(repository="owner/repo", mode="changeset", metadata={"note": tokens[0]})
+    finding_id = store.save_verification(review_id, VerificationResult((finding,), ()))[0]
+    store.add_draft_comment(review_id, finding_id, " ".join(tokens))
+
+    contents = (tmp_path / "reviews.sqlite").read_bytes().decode("utf-8", "ignore")
+    assert all(token not in contents for token in tokens)
+
+
+def test_open_close_must_follow_assignment_without_same_name_rebind():
+    """A close before a later rebind cannot prove the later file handle is managed."""
+    from code_review_agent.analyzers import analyze_files
+
+    file = RepositoryFile(
+        path="src/files.py",
+        content="handle = open('first.txt')\nhandle.close()\nhandle = open('second.txt')\n",
+    )
+
+    findings = [finding for finding in analyze_files((file,), available_test_paths=()) if finding.rule_id == "PY005"]
+
+    assert [(finding.line, finding.evidence_quote) for finding in findings] == [(3, "handle = open('second.txt')")]
+
+
+def test_test_gap_requires_an_explicit_available_test_index():
+    """Silently treating unknown test availability as no gap makes review coverage ambiguous."""
+    from code_review_agent.analyzers import analyze_files
+    import pytest
+
+    file = RepositoryFile(path="src/service.py", content="value = 1\n")
+
+    with pytest.raises(ValueError, match="available_test_paths"):
+        analyze_files((file,))

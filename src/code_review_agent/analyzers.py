@@ -7,6 +7,7 @@ from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
 import re
+import textwrap
 
 from .diff_parser import parse_unified_diff
 from .domain import Evidence, Finding, FindingSeverity, RepositoryFile
@@ -61,8 +62,11 @@ def analyze_files(
             continue
         content = _content(file)
         source_lines = _source_lines(file)
-        if file.path.endswith(_PYTHON_SUFFIXES) and file.content is not None:
-            findings.extend(_analyze_python(file, content))
+        if file.path.endswith(_PYTHON_SUFFIXES):
+            if file.content is not None:
+                findings.extend(_analyze_python(file, content))
+            else:
+                findings.extend(_analyze_python_fragment(file, source_lines))
         if file.path.endswith(_JAVASCRIPT_SUFFIXES):
             findings.extend(_analyze_javascript(file, source_lines))
         findings.extend(_analyze_general(file, source_lines))
@@ -128,14 +132,6 @@ def _analyze_python(file: RepositoryFile, content: str) -> list[Finding]:
         return []
     lines = content.splitlines()
     parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
-    closed_handles = {
-        (_scope(node, parents), node.func.value.id)
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "close"
-        and isinstance(node.func.value, ast.Name)
-    }
     findings: list[Finding] = []
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -166,8 +162,30 @@ def _analyze_python(file: RepositoryFile, content: str) -> list[Finding]:
                     and isinstance(parent.targets[0], ast.Name)
                     else None
                 )
-                if handle is None or (_scope(node, parents), handle) not in closed_handles:
+                if handle is None or not _has_following_close(node, handle, tree, parents):
                     findings.append(_finding("PY005", file, node.lineno, lines[node.lineno - 1]))
+    return findings
+
+
+def _analyze_python_fragment(file: RepositoryFile, source_lines: dict[int, str]) -> list[Finding]:
+    """Inspect unambiguous hunk additions without inventing a whole-file AST location."""
+    fragment = "\n".join(source_lines.values())
+    try:
+        ast.parse(textwrap.dedent(fragment))
+    except SyntaxError:
+        pass
+    findings: list[Finding] = []
+    for line_number, line in source_lines.items():
+        if re.search(r"\b(?:eval|exec)\s*\(", line):
+            findings.append(_finding("PY001", file, line_number, line))
+        if re.search(r"\bsubprocess\.\w+\s*\([^\n]*\bshell\s*=\s*True\b", line):
+            findings.append(_finding("PY002", file, line_number, line))
+        if re.match(r"\s*except(?:\s+(?:Exception|BaseException))?\s*:", line):
+            findings.append(_finding("PY003", file, line_number, line))
+        if re.match(r"\s*(?:async\s+)?def\s+\w+\([^\n]*(?:=\s*(?:\[\]|\{\}|set\(\)))", line):
+            findings.append(_finding("PY004", file, line_number, line))
+        if re.match(r"\s*\w+\s*=\s*open\s*\(", line):
+            findings.append(_finding("PY005", file, line_number, line))
     return findings
 
 
@@ -196,6 +214,31 @@ def _scope(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> ast.AST:
         if isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.Module)):
             return current
     return current
+
+
+def _has_following_close(
+    node: ast.Call, handle: str, tree: ast.AST, parents: dict[ast.AST, ast.AST]
+) -> bool:
+    scope = _scope(node, parents)
+    close_lines = [
+        candidate.lineno
+        for candidate in ast.walk(scope)
+        if isinstance(candidate, ast.Call)
+        and isinstance(candidate.func, ast.Attribute)
+        and candidate.func.attr == "close"
+        and isinstance(candidate.func.value, ast.Name)
+        and candidate.func.value.id == handle
+        and candidate.lineno > node.lineno
+    ]
+    rebind_lines = [
+        candidate.lineno
+        for candidate in ast.walk(scope)
+        if isinstance(candidate, ast.Assign)
+        and candidate is not parents.get(node)
+        and any(isinstance(target, ast.Name) and target.id == handle for target in candidate.targets)
+        and candidate.lineno > node.lineno
+    ]
+    return any(not any(node.lineno < rebind < close for rebind in rebind_lines) for close in close_lines)
 
 
 def _analyze_javascript(file: RepositoryFile, source_lines: dict[int, str]) -> list[Finding]:
@@ -239,7 +282,7 @@ def _analyze_test_gaps(
     files: tuple[RepositoryFile, ...], available_test_paths: Iterable[str] | None
 ) -> list[Finding]:
     if available_test_paths is None:
-        return []
+        raise ValueError("available_test_paths must be supplied explicitly")
     test_paths = {path.replace("\\", "/").casefold() for path in available_test_paths}
     test_paths.update(file.path.replace("\\", "/").casefold() for file in files if _is_test_path(file.path))
     findings: list[Finding] = []

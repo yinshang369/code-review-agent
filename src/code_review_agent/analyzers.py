@@ -66,7 +66,7 @@ def analyze_files(
             if file.content is not None:
                 findings.extend(_analyze_python(file, content))
             else:
-                findings.extend(_analyze_python_fragment(file, source_lines))
+                findings.extend(_analyze_python_fragment(file, _source_hunks(file)))
         if file.path.endswith(_JAVASCRIPT_SUFFIXES):
             findings.extend(_analyze_javascript(file, source_lines))
         findings.extend(_analyze_general(file, source_lines))
@@ -84,12 +84,25 @@ def _source_lines(file: RepositoryFile) -> dict[int, str]:
     if file.content is not None:
         return dict(enumerate(file.content.splitlines(), start=1))
     current: dict[int, str] = {}
+    for hunk in _source_hunks(file):
+        current.update(hunk)
+    return current
+
+
+def _source_hunks(file: RepositoryFile) -> tuple[dict[int, str], ...]:
+    if file.content is not None:
+        return (dict(enumerate(file.content.splitlines(), start=1)),)
+    hunks: list[dict[int, str]] = []
     for parsed in parse_unified_diff(file.patch, fallback_path=file.path):
         lines = parsed.patch.splitlines()
         line_number = 0
+        current: dict[int, str] = {}
         for line in lines:
             match = re.match(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@", line)
             if match:
+                if current:
+                    hunks.append(current)
+                current = {}
                 line_number = int(match.group(1))
             elif line.startswith("+") and not line.startswith("+++"):
                 current[line_number] = line[1:]
@@ -97,7 +110,9 @@ def _source_lines(file: RepositoryFile) -> dict[int, str]:
             elif not line.startswith("-") and not line.startswith("\\") and line_number:
                 current[line_number] = line
                 line_number += 1
-    return current
+        if current:
+            hunks.append(current)
+    return tuple(hunks)
 
 
 def _changed_lines(file: RepositoryFile) -> set[int]:
@@ -140,9 +155,7 @@ def _analyze_python(file: RepositoryFile, content: str) -> list[Finding]:
                     findings.append(_finding("PY004", file, node.lineno, lines[node.lineno - 1]))
             if (node.end_lineno or node.lineno) - node.lineno + 1 > 50:
                 findings.append(_finding("GEN004", file, node.lineno, lines[node.lineno - 1]))
-        elif isinstance(node, ast.ExceptHandler) and (
-            node.type is None or isinstance(node.type, ast.Name) and node.type.id in {"Exception", "BaseException"}
-        ):
+        elif isinstance(node, ast.ExceptHandler) and _is_broad_exception(node.type):
             findings.append(_finding("PY003", file, node.lineno, lines[node.lineno - 1]))
         elif isinstance(node, ast.Call):
             name = _call_name(node.func)
@@ -162,41 +175,128 @@ def _analyze_python(file: RepositoryFile, content: str) -> list[Finding]:
                     and isinstance(parent.targets[0], ast.Name)
                     else None
                 )
-                if handle is None or not _has_following_close(node, handle, tree, parents):
+                if handle is None or not _has_following_close(node, handle, parents):
                     findings.append(_finding("PY005", file, node.lineno, lines[node.lineno - 1]))
     return findings
 
 
-def _analyze_python_fragment(file: RepositoryFile, source_lines: dict[int, str]) -> list[Finding]:
+def _analyze_python_fragment(
+    file: RepositoryFile, source_hunks: tuple[dict[int, str], ...]
+) -> list[Finding]:
     """Inspect unambiguous hunk additions without inventing a whole-file AST location."""
     findings: list[Finding] = []
-    for line_number, line in source_lines.items():
-        try:
-            tree = ast.parse(textwrap.dedent(line))
-        except SyntaxError:
-            tree = None
-        if tree is not None:
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Call):
-                    name = _call_name(node.func)
-                    if name in {"eval", "exec"}:
-                        findings.append(_finding("PY001", file, line_number, line))
-                    if name.startswith("subprocess.") and any(
-                        keyword.arg == "shell"
-                        and isinstance(keyword.value, ast.Constant)
-                        and keyword.value.value is True
-                        for keyword in node.keywords
-                    ):
-                        findings.append(_finding("PY002", file, line_number, line))
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and any(
-                    isinstance(default, (ast.List, ast.Dict, ast.Set))
-                    for default in (*node.args.defaults, *node.args.kw_defaults)
-                ):
-                    findings.append(_finding("PY004", file, line_number, line))
-        if re.match(r"\s*except(?:\s+(?:Exception|BaseException)(?:\s+as\s+\w+)?)?\s*:", line):
-            findings.append(_finding("PY003", file, line_number, line))
-    findings.extend(_fragment_open_findings(file, source_lines))
+    for source_lines in source_hunks:
+        parsed = _parse_python_fragment(source_lines)
+        if parsed is not None:
+            tree, line_map = parsed
+            findings.extend(_python_fragment_ast_findings(file, source_lines, tree, line_map))
+            continue
+        for line_number, line in source_lines.items():
+            parsed_line = _parse_python_fragment({line_number: line})
+            if parsed_line is not None:
+                tree, line_map = parsed_line
+                findings.extend(
+                    _python_fragment_ast_findings(
+                        file, {line_number: line}, tree, line_map, include_open=False
+                    )
+                )
+            findings.extend(_fragment_except_findings(file, line_number, line))
+        findings.extend(_fragment_open_findings(file, source_lines))
     return findings
+
+
+def _parse_python_fragment(
+    source_lines: dict[int, str],
+) -> tuple[ast.Module, dict[int, int]] | None:
+    line_numbers = list(source_lines)
+    source = textwrap.dedent("\n".join(source_lines.values()))
+    candidates = (
+        (source, {index + 1: line for index, line in enumerate(line_numbers)}),
+        (
+            "def __review_hunk__():\n" + textwrap.indent(source, "    "),
+            {index + 2: line for index, line in enumerate(line_numbers)},
+        ),
+    )
+    for candidate, line_map in candidates:
+        try:
+            return ast.parse(candidate), line_map
+        except SyntaxError:
+            continue
+    return None
+
+
+def _python_fragment_ast_findings(
+    file: RepositoryFile,
+    source_lines: dict[int, str],
+    tree: ast.Module,
+    line_map: dict[int, int],
+    *,
+    include_open: bool = True,
+) -> list[Finding]:
+    parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
+    findings: list[Finding] = []
+    for node in ast.walk(tree):
+        synthetic_line = getattr(node, "lineno", 0)
+        line_number = line_map.get(synthetic_line)
+        if line_number is None:
+            continue
+        line = source_lines[line_number]
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and any(
+            isinstance(default, (ast.List, ast.Dict, ast.Set))
+            for default in (*node.args.defaults, *node.args.kw_defaults)
+        ):
+            findings.append(_finding("PY004", file, line_number, line))
+        elif isinstance(node, ast.ExceptHandler) and _is_broad_exception(node.type):
+            findings.append(_finding("PY003", file, line_number, line))
+        elif isinstance(node, ast.Call):
+            name = _call_name(node.func)
+            if name in {"eval", "exec"}:
+                findings.append(_finding("PY001", file, line_number, line))
+            if name.startswith("subprocess.") and any(
+                keyword.arg == "shell"
+                and isinstance(keyword.value, ast.Constant)
+                and keyword.value.value is True
+                for keyword in node.keywords
+            ):
+                findings.append(_finding("PY002", file, line_number, line))
+            if include_open and name == "open" and not _inside_open_with(node, parents):
+                parent = parents.get(node)
+                handle = (
+                    parent.targets[0].id
+                    if isinstance(parent, ast.Assign)
+                    and len(parent.targets) == 1
+                    and isinstance(parent.targets[0], ast.Name)
+                    else None
+                )
+                if handle is None or not _has_following_close(node, handle, parents):
+                    findings.append(_finding("PY005", file, line_number, line))
+    return findings
+
+
+def _fragment_except_findings(
+    file: RepositoryFile, line_number: int, line: str
+) -> list[Finding]:
+    stripped = line.strip()
+    candidate = f"try:\n    pass\n{stripped}\n    pass\n"
+    try:
+        tree = ast.parse(candidate)
+    except SyntaxError:
+        return []
+    return [
+        _finding("PY003", file, line_number, line)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ExceptHandler) and _is_broad_exception(node.type)
+    ]
+
+
+def _is_broad_exception(node: ast.expr | None) -> bool:
+    if node is None:
+        return True
+    if isinstance(node, ast.Name):
+        return node.id in {"Exception", "BaseException"}
+    if isinstance(node, ast.Tuple):
+        return any(_is_broad_exception(item) for item in node.elts)
+    return False
 
 
 def _call_name(node: ast.expr) -> str:
@@ -217,43 +317,52 @@ def _inside_open_with(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> bool:
     return False
 
 
-def _scope(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> ast.AST:
-    current = node
-    while current in parents:
-        current = parents[current]
-        if isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.Module)):
-            return current
-    return current
-
-
 def _has_following_close(
-    node: ast.Call, handle: str, tree: ast.AST, parents: dict[ast.AST, ast.AST]
+    node: ast.Call, handle: str, parents: dict[ast.AST, ast.AST]
 ) -> bool:
     assignment = parents.get(node)
     if not isinstance(assignment, ast.Assign):
         return False
-    scope = _scope(node, parents)
-    close_lines = [
-        candidate.lineno
-        for candidate in ast.walk(scope)
-        if isinstance(candidate, ast.Call)
-        and isinstance(candidate.func, ast.Attribute)
-        and candidate.func.attr == "close"
-        and isinstance(candidate.func.value, ast.Name)
-        and candidate.func.value.id == handle
-        and candidate.lineno > node.lineno
-        and candidate.col_offset == assignment.col_offset
-    ]
-    rebind_lines = [
-        candidate.lineno
-        for candidate in ast.walk(scope)
-        if isinstance(candidate, ast.Assign)
-        and candidate is not parents.get(node)
-        and any(isinstance(target, ast.Name) and target.id == handle for target in candidate.targets)
-        and candidate.lineno > node.lineno
-        and candidate.col_offset == assignment.col_offset
-    ]
-    return any(not any(node.lineno < rebind < close for rebind in rebind_lines) for close in close_lines)
+    statements = _containing_statement_list(assignment, parents)
+    if statements is None:
+        return False
+    for statement in statements[statements.index(assignment) + 1 :]:
+        if isinstance(statement, (ast.Return, ast.Raise, ast.Break, ast.Continue)):
+            return False
+        if _rebinds_name(statement, handle):
+            return False
+        if _is_direct_close(statement, handle):
+            return True
+    return False
+
+
+def _containing_statement_list(
+    statement: ast.stmt, parents: dict[ast.AST, ast.AST]
+) -> list[ast.stmt] | None:
+    parent = parents.get(statement)
+    if parent is None:
+        return None
+    for _, value in ast.iter_fields(parent):
+        if isinstance(value, list) and statement in value:
+            return value
+    return None
+
+
+def _rebinds_name(statement: ast.stmt, name: str) -> bool:
+    return isinstance(statement, ast.Assign) and any(
+        isinstance(target, ast.Name) and target.id == name for target in statement.targets
+    )
+
+
+def _is_direct_close(statement: ast.stmt, handle: str) -> bool:
+    return (
+        isinstance(statement, ast.Expr)
+        and isinstance(statement.value, ast.Call)
+        and isinstance(statement.value.func, ast.Attribute)
+        and statement.value.func.attr == "close"
+        and isinstance(statement.value.func.value, ast.Name)
+        and statement.value.func.value.id == handle
+    )
 
 
 def _fragment_open_findings(file: RepositoryFile, source_lines: dict[int, str]) -> list[Finding]:
@@ -284,19 +393,14 @@ def _fragment_open_findings(file: RepositoryFile, source_lines: dict[int, str]) 
                 later_tree = ast.parse(textwrap.dedent(later_line))
             except SyntaxError:
                 continue
-            later_assignment = next((node for node in ast.walk(later_tree) if isinstance(node, ast.Assign)), None)
-            if later_assignment is not None and any(
-                isinstance(target, ast.Name) and target.id == handle for target in later_assignment.targets
+            if any(
+                isinstance(statement, (ast.Return, ast.Raise, ast.Break, ast.Continue))
+                for statement in later_tree.body
             ):
                 break
-            if any(
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "close"
-                and isinstance(node.func.value, ast.Name)
-                and node.func.value.id == handle
-                for node in ast.walk(later_tree)
-            ):
+            if any(_rebinds_name(statement, handle) for statement in later_tree.body):
+                break
+            if any(_is_direct_close(statement, handle) for statement in later_tree.body):
                 closed = True
                 break
         if not closed:

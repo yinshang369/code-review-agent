@@ -90,7 +90,7 @@ class ReviewStore:
         with self._lock:
             cursor = self._connection.execute(
                 "INSERT INTO reviews(repository, mode, metadata_json) VALUES (?, ?, ?)",
-                (repository, mode, _json_without_secrets(metadata or {})),
+                (_redact(repository), _redact(mode), _json_without_secrets(metadata or {})),
             )
             self._connection.commit()
             return int(cursor.lastrowid)
@@ -111,15 +111,19 @@ class ReviewStore:
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                review_id, _redact(finding.title), _redact(finding.message), finding.severity.value, finding.category,
-                finding.confidence, finding.detector, finding.rule_id, int(finding.changed_line),
-                finding.status.value, _redact(finding.impact), _redact(finding.recommendation), _redact(finding.patch_preview), rejected_reason,
+                review_id, _redact(finding.title), _redact(finding.message), _redact(finding.severity.value),
+                _redact(finding.category), finding.confidence, _redact(finding.detector), _redact(finding.rule_id),
+                int(finding.changed_line), _redact(finding.status.value), _redact(finding.impact),
+                _redact(finding.recommendation), _redact(finding.patch_preview), _redact(rejected_reason),
             ),
         )
         finding_id = int(cursor.lastrowid)
         self._connection.executemany(
             "INSERT INTO evidence(finding_id, path, line_start, line_end, excerpt) VALUES (?, ?, ?, ?, ?)",
-            [(finding_id, item.path, item.line_start, item.line_end, _redact(item.excerpt)) for item in finding.evidence],
+            [
+                (finding_id, _redact(item.path), item.line_start, item.line_end, _redact(item.excerpt))
+                for item in finding.evidence
+            ],
         )
         return finding_id
 
@@ -136,7 +140,7 @@ class ReviewStore:
         with self._lock:
             cursor = self._connection.execute(
                 "INSERT INTO events(review_id, status, metadata_json) VALUES (?, ?, ?)",
-                (review_id, status, _json_without_secrets(metadata or {})),
+                (review_id, _redact(status), _json_without_secrets(metadata or {})),
             )
             self._connection.commit()
             return int(cursor.lastrowid)
@@ -183,7 +187,11 @@ def _json_without_secrets(value: Mapping[str, Any]) -> str:
 
 def _without_secrets(value: Any) -> Any:
     if isinstance(value, Mapping):
-        return {str(key): _without_secrets(item) for key, item in value.items() if not any(term in str(key).casefold() for term in _SECRET_KEYS)}
+        return {
+            _redact(str(key)): _without_secrets(item)
+            for key, item in value.items()
+            if not any(term in str(key).casefold() for term in _SECRET_KEYS)
+        }
     if isinstance(value, list | tuple):
         return [_without_secrets(item) for item in value]
     return _redact(value) if isinstance(value, str) else value

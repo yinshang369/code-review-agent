@@ -16,7 +16,7 @@
 | Actionable rate | 1.0000 |
 | Duplicate rate | 0.0000 |
 | Verifier rejection rate | 0.030303 |
-| Mean / p95 latency | 224.9909 ms / 2029.8635 ms |
+| Mean / p95 latency | 90.1761 ms / 857.6581 ms |
 | Token use / CNY estimate | TODO / TODO |
 
 Latency is wall-clock timing for this local synthetic run, including the boundary fixtures; it is not an SLA and will vary by host. The lower literal precision reflects extra findings emitted by broad test-gap rules against intentionally tiny fixtures. It should not be read as precision on production repositories.

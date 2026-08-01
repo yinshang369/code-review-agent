@@ -93,13 +93,13 @@ try {
     Pop-Location
 }
 
-Assert-TcpPortAvailable $BackendPort 'Backend'
-Assert-TcpPortAvailable $FrontendPort 'Frontend'
 New-Item -ItemType Directory -Force -Path $runtime | Out-Null
 if (Test-Path -LiteralPath $pidFile -PathType Leaf) {
     & (Join-Path $PSScriptRoot 'Stop-CodeReviewAgent.ps1')
     if (Test-Path -LiteralPath $pidFile -PathType Leaf) { throw 'Existing agent PID file could not be safely cleared.' }
 }
+Assert-TcpPortAvailable $BackendPort 'Backend'
+Assert-TcpPortAvailable $FrontendPort 'Frontend'
 
 $env:VITE_API_TARGET = "http://127.0.0.1:$BackendPort"
 $instanceId = [guid]::NewGuid().ToString('N')

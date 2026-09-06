@@ -1,0 +1,116 @@
+{
+  "evaluation_kind": "real_pr_review_snapshot_pilot",
+  "evaluated_at": "2026-08-20",
+  "pr": {
+    "url": "https://github.com/openshift/lightspeed-agentic-sandbox/pull/165",
+    "title": "OLS-3864: Sanitize AnalysisResult options before CRD publish",
+    "base_commit": "86310905f8ae03592b591575ccb485fcebeabce7",
+    "reviewed_commit": "6ffa19909b79c7f039691349a448d7858d17dd54",
+    "final_commit": "af7d6863317c5e1e64ff18e28f75921d932565c6",
+    "files_reviewed": 2,
+    "diff_lines": 228
+  },
+  "system": {
+    "mode": "changeset",
+    "reviewer": "offline_deterministic_rules",
+    "model_enabled": false,
+    "run_id": 7,
+    "artifact_dir": "runtime/artifacts/7"
+  },
+  "label_policy": {
+    "description": "Actionable inline review comments were deduplicated by semantic issue and checked against the exact commit reviewed by those comments.",
+    "human_comments_are_complete_ground_truth": false,
+    "precision_adjudication": "A prediction is a TP only when the issue is real, actionable, and attributable to or meaningfully worsened by this PR snapshot.",
+    "recall_name": "review_comment_recall",
+    "recall_warning": "This is coverage of observed review comments, not full defect recall."
+  },
+  "human_labels": [
+    {
+      "id": "H1",
+      "path": "src/lightspeed_agentic/publish_results/status.py",
+      "line": 185,
+      "issue": "Silently removing incomplete diagnosis/remediation content still records success; structural incompleteness must fail visibly."
+    },
+    {
+      "id": "H2",
+      "path": "src/lightspeed_agentic/publish_results/status.py",
+      "line": 187,
+      "issue": "The sanitizer does not enforce diagnosis/remediationPlan pairing when either side is absent or invalid."
+    },
+    {
+      "id": "H3",
+      "path": "src/lightspeed_agentic/publish_results/status.py",
+      "line": 185,
+      "issue": "The early continue skips verification and RBAC sanitization for the same option."
+    }
+  ],
+  "additional_bot_only_label": {
+    "id": "B1",
+    "path": "src/lightspeed_agentic/publish_results/status.py",
+    "line": 169,
+    "issue": "Invalid option and child collection shapes can raise during iteration."
+  },
+  "predictions": [
+    {
+      "rule_id": "GEN004",
+      "path": "src/lightspeed_agentic/publish_results/status.py",
+      "line": 157,
+      "prediction": "Oversized _sanitize_analysis_options function",
+      "adjudication": "TP",
+      "reason": "The PR introduces an 88-line sanitizer with several independent responsibilities; extracting field-family helpers is actionable maintenance work."
+    },
+    {
+      "rule_id": "GEN004",
+      "path": "src/lightspeed_agentic/publish_results/status.py",
+      "line": 247,
+      "prediction": "Oversized build_status function",
+      "adjudication": "FP",
+      "reason": "Strict adjudication: the function was already 49 lines and became 52; the three-line delegating call is not itself a useful PR defect. A permissive threshold-only adjudication could count this as a TP."
+    },
+    {
+      "rule_id": "GEN005",
+      "path": "src/lightspeed_agentic/publish_results/status.py",
+      "line": 12,
+      "prediction": "Repeated code block: triple-quote delimiter",
+      "adjudication": "FP",
+      "reason": "A syntax delimiter is not duplicated business logic and cannot be extracted into a helper."
+    },
+    {
+      "rule_id": "GEN005",
+      "path": "tests/test_publish_results_status.py",
+      "line": 21,
+      "prediction": "Repeated code block: closing parenthesis",
+      "adjudication": "FP",
+      "reason": "A closing delimiter is not duplicated logic and the recommendation is not actionable."
+    }
+  ],
+  "matches": [],
+  "metrics": {
+    "predictions": 4,
+    "true_positives": 1,
+    "false_positives": 3,
+    "strict_precision": 0.25,
+    "human_labels": 3,
+    "matched_human_labels": 0,
+    "human_review_comment_recall": 0.0,
+    "all_deduplicated_review_labels_including_bot": 4,
+    "matched_all_review_labels": 0,
+    "all_review_comment_recall": 0.0,
+    "f1_using_human_comment_recall": 0.0,
+    "permissive_precision_sensitivity": 0.5,
+    "full_defect_recall": null
+  },
+  "final_head_smoke_run": {
+    "run_id": 3,
+    "artifact_dir": "runtime/artifacts/3",
+    "predictions": 2,
+    "note": "The merged head already contains review-driven fixes, so its observed-comment recall denominator is zero and recall is undefined."
+  },
+  "limitations": [
+    "One PR is a pilot, not a representative corpus or production KPI.",
+    "Review comments are incomplete weak labels and may miss real defects.",
+    "Maintainability TP/FP adjudication is subjective; the strict decision is reported with a permissive sensitivity value.",
+    "The run used deterministic offline rules, not the optional semantic model reviewer.",
+    "No reviewer acceptance-rate or token/cost telemetry was available."
+  ]
+}

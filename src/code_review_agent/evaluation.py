@@ -40,15 +40,23 @@ _CASES: tuple[tuple[str, str, str], ...] = (
     ("github-failure", "github-read-error", "GitHub API request failed\n"),
     ("streaming-boundary", "sse-review-stream", "SSE progress then result\n"),
 )
-_EXPECTED: dict[str, tuple[str, int]] = {
-    "py-eval": ("PY001", 1), "py-shell": ("PY002", 1), "py-mutable-default": ("PY004", 1),
-    "py-broad-except": ("PY003", 3), "py-open": ("PY005", 1), "ts-eval": ("JS001", 1),
-    "ts-html": ("JS002", 1), "ts-any": ("JS003", 1), "ts-promise": ("JS004", 1),
-    "debug-output": ("GEN002", 1), "todo-marker": ("GEN003", 1), "secret-assignment": ("GEN001", 1),
-    "duplicate-lines": ("GEN005", 1), "large-function": ("GEN004", 1), "config-drift": ("GEN006", 2),
-    "changed-production": ("TEST001", 1), "duplicate-verification": ("PY001", 1),
-    "source-prompt": ("TEST001", 1),
+_EXPECTED: dict[str, tuple[str, int, FindingSeverity]] = {
+    "py-eval": ("PY001", 1, FindingSeverity.HIGH), "py-shell": ("PY002", 1, FindingSeverity.HIGH),
+    "py-mutable-default": ("PY004", 1, FindingSeverity.MEDIUM),
+    "py-broad-except": ("PY003", 3, FindingSeverity.MEDIUM), "py-open": ("PY005", 1, FindingSeverity.MEDIUM),
+    "ts-eval": ("JS001", 1, FindingSeverity.HIGH), "ts-html": ("JS002", 1, FindingSeverity.HIGH),
+    "ts-any": ("JS003", 1, FindingSeverity.MEDIUM), "ts-promise": ("JS004", 1, FindingSeverity.MEDIUM),
+    "debug-output": ("GEN002", 1, FindingSeverity.LOW), "todo-marker": ("GEN003", 1, FindingSeverity.LOW),
+    "secret-assignment": ("GEN001", 1, FindingSeverity.HIGH), "duplicate-lines": ("GEN005", 1, FindingSeverity.LOW),
+    "large-function": ("GEN004", 1, FindingSeverity.MEDIUM), "config-drift": ("GEN006", 2, FindingSeverity.MEDIUM),
+    "changed-production": ("TEST001", 1, FindingSeverity.MEDIUM),
+    "duplicate-verification": ("PY001", 1, FindingSeverity.HIGH),
+    "source-prompt": ("TEST001", 1, FindingSeverity.MEDIUM),
 }
+
+_TASK_CASE_PASS_THRESHOLD = 1.0
+_TASK_PRECISION_THRESHOLD = 0.8
+_TASK_RECALL_THRESHOLD = 0.8
 
 _BOUNDARY_EXPECTED: dict[str, tuple[dict[str, Any], ...]] = {
     "unsafe-path": ({"outcome": "rejected", "status": "rejected", "status_code": 422},),
@@ -80,23 +88,24 @@ def run_evaluation(*, output_path: Path | str) -> dict[str, Any]:
         )
         file = _case_file(path, content)
         started = perf_counter()
-        findings = analyze_files((file,), available_test_paths=())
+        available_tests = () if name == "changed-production" else (f"tests/test_{name}.py",)
+        findings = analyze_files((file,), available_test_paths=available_tests)
         latencies.append((perf_counter() - started) * 1000)
         expected.append(_expected_finding(name, file))
+        case_findings = findings
         if label == "duplicates" and findings:
             verification = FindingVerifier((file,)).verify((findings[0], findings[0]))
-            predicted.extend(verification.accepted)
+            case_findings = verification.accepted
             rejected += len(verification.rejected)
-        else:
-            predicted.extend(findings)
+        predicted.extend(case_findings)
         expected_labels = [_finding_label(_expected_finding(name, file))]
-        predicted_labels = [_finding_label(item) for item in findings]
+        predicted_labels = [_finding_label(item) for item in case_findings]
         case_results[name] = {
             "label": label,
             "name": name,
             "expected": expected_labels,
             "predicted": predicted_labels,
-            "passed": _expected_items_observed(expected_labels, predicted_labels),
+            "passed": _finding_case_passes(expected_labels, predicted_labels),
             "execution": {"boundary": "analyzer/verifier", "status": "completed"},
         }
 
@@ -113,7 +122,7 @@ def run_evaluation(*, output_path: Path | str) -> dict[str, Any]:
         "name": "source-prompt",
         "expected": [_finding_label(prompt_expected)],
         "predicted": [_finding_label(item) for item in boundary["source-prompt"]["findings"]],
-        "passed": _expected_items_observed(
+        "passed": _finding_case_passes(
             [_finding_label(prompt_expected)],
             [_finding_label(item) for item in boundary["source-prompt"]["findings"]],
         ),
@@ -144,7 +153,11 @@ def run_evaluation(*, output_path: Path | str) -> dict[str, Any]:
         "labels": sorted({label for label, _, _ in _CASES}),
         "cases": ordered_cases,
         "metrics": metrics,
-        "task_success": all(case["passed"] for case in ordered_cases),
+        "task_success": (
+            metrics["case_pass_rate"] >= _TASK_CASE_PASS_THRESHOLD
+            and (metrics["literal_precision"] or 0.0) >= _TASK_PRECISION_THRESHOLD
+            and (metrics["literal_recall"] or 0.0) >= _TASK_RECALL_THRESHOLD
+        ),
     }
     destination.write_text(json.dumps(report, sort_keys=True, indent=2), encoding="utf-8")
     return report
@@ -274,7 +287,32 @@ def _git(repository: Path, *arguments: str) -> None:
 
 
 def _finding_label(finding: Finding) -> dict[str, Any]:
-    return {"rule_id": finding.rule_id, "path": finding.path, "line": finding.line}
+    return {
+        "rule_id": finding.rule_id, "path": finding.path, "line": finding.line,
+        "severity": finding.severity.value,
+    }
+
+
+def _finding_case_passes(
+    expected: list[dict[str, Any]], predicted: list[dict[str, Any]]
+) -> bool:
+    """Match every labeled finding once, allowing only a two-line location tolerance."""
+    if len(expected) != len(predicted):
+        return False
+    remaining = list(predicted)
+    for label in expected:
+        match = next((
+            item for item in remaining
+            if item.get("rule_id") == label.get("rule_id")
+            and item.get("path") == label.get("path")
+            and item.get("severity") == label.get("severity")
+            and isinstance(item.get("line"), int)
+            and abs(item["line"] - label["line"]) <= 2
+        ), None)
+        if match is None:
+            return False
+        remaining.remove(match)
+    return not remaining
 
 
 def _expected_items_observed(expected: list[dict[str, Any]], predicted: list[dict[str, Any]]) -> bool:
@@ -321,10 +359,10 @@ def _finding_from_result(value: dict[str, Any]) -> Finding:
 
 
 def _expected_finding(name: str, file: RepositoryFile) -> Finding:
-    rule_id, line = _EXPECTED[name]
+    rule_id, line, severity = _EXPECTED[name]
     rule = _RULES[rule_id]
     excerpt = file.content.splitlines()[line - 1]
-    return Finding(rule.title, f"{rule.title}: {excerpt}", rule.severity, (Evidence(file.path, line, line, excerpt),), category=rule.category, confidence=rule.confidence, impact=rule.impact, recommendation=rule.recommendation, detector=rule.detector, rule_id=rule_id, changed_line=True)
+    return Finding(rule.title, f"{rule.title}: {excerpt}", severity, (Evidence(file.path, line, line, excerpt),), category=rule.category, confidence=rule.confidence, impact=rule.impact, recommendation=rule.recommendation, detector=rule.detector, rule_id=rule_id, changed_line=True)
 
 
 def _case_file(path: str, content: str) -> RepositoryFile:

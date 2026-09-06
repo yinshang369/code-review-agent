@@ -109,10 +109,23 @@ class ReviewGraph:
             test_index_complete=state["test_index_complete"],
             focus_categories=state["focus_categories"],
         )
+        online_metadata: dict[str, Any] | None = None
         if self._supplemental_reviewer is not None:
             # Online suggestions are candidates only; the deterministic verifier retains final authority.
-            candidates += self._supplemental_reviewer.review(state["snapshot"].files)
-        self._emit(state, "context_collector", "completed", file_count=len(state["snapshot"].files))
+            online_result = self._supplemental_reviewer.review(state["snapshot"].files)
+            if hasattr(online_result, "findings"):
+                candidates += tuple(online_result.findings)
+                online_metadata = dict(online_result.metadata)
+            else:
+                # Preserve compatibility with simple injected reviewers used by integrations.
+                candidates += tuple(online_result)
+        self._emit(
+            state,
+            "context_collector",
+            "completed",
+            file_count=len(state["snapshot"].files),
+            online_review=online_metadata,
+        )
         return {"candidates": candidates}
 
     def _specialist(self, name: str, categories: set[str]) -> Callable[[_WorkflowState], dict[str, Any]]:

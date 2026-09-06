@@ -37,22 +37,22 @@ def test_oversized_historical_blob_is_rejected_from_metadata_without_git_show(
     _git(repository, "commit", "-m", "large blob")
     revision = _git(repository, "rev-parse", "HEAD")
     provider = LocalGitProvider(Settings(allowed_roots=(repository.parent,)))
-    real_run = subprocess.run
+    real_run = provider._run
     commands: list[tuple[str, ...]] = []
 
-    def recording_run(arguments, **kwargs):
-        command = tuple(str(item) for item in arguments)
-        commands.append(command)
-        if len(command) > 1 and command[1] == "show":
+    def recording_run(repo: Path, command: str, *arguments: str, **kwargs):
+        invocation = (command, *arguments)
+        commands.append(invocation)
+        if command == "show":
             raise AssertionError("oversized historical blobs must never reach git show")
-        return real_run(arguments, **kwargs)
+        return real_run(repo, command, *arguments, **kwargs)
 
-    monkeypatch.setattr(subprocess, "run", recording_run)
+    monkeypatch.setattr(provider, "_run", recording_run)
 
     assert provider.read_file_at_ref(repository, revision, "src/large.py") is None
-    assert ("git", "cat-file", "-t", f"{revision}:src/large.py") in commands
-    assert ("git", "cat-file", "-s", f"{revision}:src/large.py") in commands
-    assert not any(command[1:2] == ("show",) for command in commands)
+    assert ("cat-file", "-t", f"{revision}:src/large.py") in commands
+    assert ("cat-file", "-s", f"{revision}:src/large.py") in commands
+    assert not any(command[:1] == ("show",) for command in commands)
 
 
 def test_historical_git_reads_reject_non_allowlisted_show_arguments(repository: Path) -> None:

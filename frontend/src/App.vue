@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 
-import { reviewApi, type ReviewMode, type ReviewRequest, type ReviewResult, type SourceKind, type TraceEvent } from './api-client'
-import { allFocus, filterFindings, normalizeFocus, summarizeFindings, type Finding, type ReviewFocus, type Severity } from './review-utils'
+import { reviewApi, type EvaluationReport, type ReviewMode, type ReviewRequest, type ReviewResult, type SourceKind, type TraceEvent } from './api-client'
+import { allFocus, buildReviewRequest, filterFindings, summarizeFindings, type Finding, type ReviewFocus, type Severity } from './review-utils'
 
 const stages = ['scope_planner', 'context_collector', 'correctness', 'security', 'maintainability', 'testing', 'verifier', 'reporter']
 const tabs = ['Summary', 'Diff preview', 'Findings', 'Verifier rejected', 'Maintenance debt', 'Draft comments', 'Trace', 'Evaluation'] as const
@@ -24,6 +24,13 @@ const severity = ref<Severity | 'all'>('all')
 const category = ref('all')
 const minimumConfidence = ref(0)
 const focusCategories = ref<ReviewFocus[]>([...allFocus])
+const evaluation = ref<EvaluationReport | null>(null)
+const evaluationLoading = ref(false)
+const evaluationError = ref('')
+
+watch(sourceKind, (kind) => {
+  if (kind === 'github') mode.value = 'changeset'
+})
 
 const findings = computed(() => review.value?.findings ?? [])
 const summary = computed(() => summarizeFindings(findings.value))
@@ -47,19 +54,11 @@ async function startReview() {
   copyStatus.value = ''
   const value = sourceKind.value === 'local' ? localPath.value.trim() : githubUrl.value.trim()
   if (!value) { error.value = sourceKind.value === 'local' ? 'Enter a local repository path.' : 'Enter a GitHub pull request URL.'; return }
-  if (sourceKind.value === 'local' && !uncommitted.value && (!baseRef.value.trim() || !headRef.value.trim())) { error.value = 'Base and head refs are required when uncommitted changes are off.'; return }
   loading.value = true
   progress.value = []
   review.value = null
-  const request: ReviewRequest = {
-    source: sourceKind.value === 'local' ? { kind: 'local', path: value } : { kind: 'github', url: value },
-    mode: mode.value,
-    base_ref: sourceKind.value === 'local' && baseRef.value.trim() ? baseRef.value.trim() : undefined,
-    head_ref: sourceKind.value === 'local' && headRef.value.trim() ? headRef.value.trim() : undefined,
-    uncommitted: uncommitted.value,
-    focus_categories: normalizeFocus(focusCategories.value),
-  }
   try {
+    const request = buildReviewRequest({ sourceKind: sourceKind.value, value, mode: mode.value, uncommitted: uncommitted.value, baseRef: baseRef.value, headRef: headRef.value, focusCategories: focusCategories.value }) as ReviewRequest
     if (sourceKind.value === 'local') await reviewApi.validateLocal(value)
     review.value = await reviewApi.streamReview(request, {
       onProgress: (event) => progress.value.push(event),
@@ -82,6 +81,14 @@ async function copyDraft() {
     }
     copyStatus.value = 'Markdown copied.'
   } catch { copyStatus.value = 'Copy was blocked. Select the text and copy it manually.' }
+}
+
+async function runEvaluation() {
+  evaluationLoading.value = true
+  evaluationError.value = ''
+  try { evaluation.value = await reviewApi.runEvaluation() }
+  catch (reason) { evaluationError.value = cleanError(reason instanceof Error ? reason.message : reason) }
+  finally { evaluationLoading.value = false }
 }
 
 function metric(value: number | null | undefined, suffix = ''): string { return value == null ? 'TODO' : `${typeof value === 'number' ? value.toFixed(value % 1 ? 2 : 0) : value}${suffix}` }
@@ -113,7 +120,7 @@ function onTabKeydown(event: KeyboardEvent, index: number) {
           <input v-if="sourceKind === 'local'" v-model="localPath" autocomplete="off" placeholder="E:\\projects\\service" aria-label="Local repository path">
           <input v-else v-model="githubUrl" type="url" placeholder="https://github.com/owner/repo/pull/42" aria-label="GitHub pull request URL">
         </label>
-        <label>Review mode<select v-model="mode" aria-label="Review mode"><option value="changeset">Changeset</option><option value="maintenance">Maintenance</option><option value="combined">Combined</option></select></label>
+        <label>Review mode<select v-model="mode" aria-label="Review mode"><option value="changeset">Changeset</option><option v-if="sourceKind === 'local'" value="maintenance">Maintenance</option><option v-if="sourceKind === 'local'" value="combined">Combined</option></select></label>
         <label v-if="sourceKind === 'local'">Base ref<input v-model="baseRef" placeholder="main"></label>
         <label v-if="sourceKind === 'local'">Head ref<input v-model="headRef" placeholder="HEAD"></label>
         <label v-if="sourceKind === 'local'" class="check"><input v-model="uncommitted" type="checkbox"> Include uncommitted work</label>
@@ -144,7 +151,7 @@ function onTabKeydown(event: KeyboardEvent, index: number) {
         <div v-else-if="activeTab === 'Maintenance debt'"><h2>Maintenance debt</h2><p>{{ review.maintenance_debt ?? 0 }} maintainability finding(s) were accepted.</p><article v-for="finding in findings.filter(item => item.category === 'maintainability')" :key="finding.rule_id + finding.path" class="finding-card"><strong>{{ finding.title }}</strong><p>{{ finding.recommendation }}</p></article></div>
         <div v-else-if="activeTab === 'Draft comments'"><h2>Copy-only Markdown draft</h2><p class="muted">This workspace never publishes comments or applies source changes.</p><textarea class="markdown" readonly :value="markdown" aria-label="Markdown review draft"></textarea><button class="secondary" @click="copyDraft">Copy Markdown</button><span class="copy-status" role="status">{{ copyStatus }}</span></div>
         <div v-else-if="activeTab === 'Trace'"><h2>Workflow trace</h2><ol class="trace"><li v-for="event in review.trace ?? progress" :key="`${event.sequence}-${event.node}`"><strong>{{ event.node ?? 'stream' }}</strong> — {{ event.status ?? 'received' }} <span class="muted">{{ event.next_node ? `→ ${event.next_node}` : '' }}</span></li></ol></div>
-        <div v-else><h2>Evaluation metrics</h2><div class="detail-grid"><p v-for="(value, label) in review.metrics ?? {}" :key="label"><strong>{{ label }}</strong><br>{{ metric(value) }}</p></div><p v-if="!review.metrics" class="empty">Metrics are not available for this review.</p></div>
+        <div v-else><h2>Labeled offline evaluation</h2><p class="muted">Quality metrics require independent labels and are never inferred from this review.</p><button class="secondary" :disabled="evaluationLoading" @click="runEvaluation">{{ evaluationLoading ? 'Running evaluation…' : 'Run labeled evaluation' }}</button><p v-if="evaluationError" class="error-box" role="alert">{{ evaluationError }}</p><template v-if="evaluation"><p><strong>{{ evaluation.case_count }} cases · {{ evaluation.task_success ? 'thresholds met' : 'thresholds not met' }}</strong></p><div class="detail-grid"><p v-for="(value, label) in evaluation.metrics" :key="label"><strong>{{ label }}</strong><br>{{ metric(value) }}</p></div></template><p v-else-if="!evaluationLoading" class="empty">Run the fixed evaluation suite to load independently labeled metrics.</p></div>
       </section>
     </template>
     <section v-else-if="!loading" class="view empty"><h2>Start with a bounded source</h2><p>Choose a local repository or GitHub pull request, then select the review scope.</p></section>

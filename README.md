@@ -2,7 +2,7 @@
 
 An evidence-led, copy-only code-review workbench for bounded local Git changes and GitHub pull requests. It produces verified findings, Markdown draft comments, an auditable workflow trace, SQLite records, and review artifacts; it never executes reviewed code, modifies repositories, posts comments, or publishes a pull-request review.
 
-The checked-in offline baseline contains 21 synthetic cases and passed every case. Its literal precision is 56.25%, recall is 100%, and F1 is 72.00%; see [METRICS.md](METRICS.md) and [`eval_results/offline_baseline.json`](eval_results/offline_baseline.json). These are synthetic rule-fixture results, not a claim about live GitHub or human-review performance.
+The checked-in offline baseline contains 21 synthetic rule and boundary cases. All cases pass; literal precision, recall, and F1 are 1.00 on that fixed set. See [METRICS.md](METRICS.md) and [`eval_results/offline_baseline.json`](eval_results/offline_baseline.json). These are synthetic fixture results, not claims about live GitHub PRs, online-model quality, or human adoption.
 
 ## Quick start
 
@@ -52,7 +52,7 @@ $env:GITHUB_TOKEN = 'set-this-in-your-shell-not-in-source-control'
 python -m code_review_agent review github https://github.com/owner/repository/pull/42 --mode changeset
 ```
 
-`maintenance` is supported for local repositories only. GitHub sources accept `changeset` or `combined`; they make authenticated GET requests only.
+`maintenance` and `combined` are supported for local repositories only. GitHub v0.1 accepts `changeset` only and makes authenticated GET requests only.
 
 ### HTTP and SSE
 
@@ -69,7 +69,7 @@ python -m code_review_agent review github https://github.com/owner/repository/pu
 }
 ```
 
-For GitHub use `{"kind":"github","url":"https://github.com/owner/repository/pull/42"}` and omit local revisions. The stream sends zero or more `progress` events, then exactly one terminal `result` event. A completed result includes `id`, `status`, `repository`, `mode`, `findings`, `rejected`, `draft_comments`, `metrics`, `trace`, `reviewed_file_count`, `diff_line_count`, `risk_counts`, `risk_files`, `maintenance_debt`, and bounded `diff_preview`. Failed reviews return `status: "failed"` plus `error` and an empty `findings` list.
+Local input modes are exclusive: a working-tree request uses `uncommitted=true` with no refs; a historical request uses `uncommitted=false` with both refs. For GitHub use `{"kind":"github","url":"https://github.com/owner/repository/pull/42"}` with `mode="changeset"` and omit all local options. The stream sends zero or more `progress` events, then exactly one terminal `result` event. A completed result includes `id`, `status`, `repository`, `mode`, `findings`, `rejected`, `draft_comments`, operational `metrics`, `trace`, `reviewed_file_count`, `diff_line_count`, `risk_counts`, `risk_files`, `maintenance_debt`, and bounded `diff_preview`. Failed reviews return `status: "failed"` plus `error` and an empty `findings` list.
 
 Other endpoints:
 
@@ -82,11 +82,15 @@ Other endpoints:
 
 ## Artifacts and safety boundaries
 
+Reviewed code is data and is never executed. The local Git boundary resolves one absolute Git executable at provider construction, strips inherited `GIT_*` variables, disables system/global config, forces `core.fsmonitor=false`, an empty trusted hooks directory and no external diff, disconnects stdin, caps combined output, enforces timeouts, terminates the process tree (Windows Job Object or POSIX process group), and performs all commands against a temporary index copy so the repository index is not refreshed.
+
 Each review creates `runtime/artifacts/{id}/` containing `scope.json`, `diff.patch`, `findings.jsonl`, `verifier.json`, `draft_review.md`, `metrics.json`, `trace.jsonl`, and `result.json`; SQLite metadata is in `runtime/reviews.sqlite`. Runtime data may contain repository snippets and is ignored by Git.
 
-The local provider resolves paths beneath configured roots, uses an allowlisted non-shell Git command subset, rejects unsafe refs/path traversal, skips binaries/generated/vendor paths, and enforces 80 files, 6,000 diff lines, and 1,000,000 bytes per file. The UI preview is capped at 120,000 characters. GitHub reads metadata, trees, and file patches but does not clone, write, comment, apply, merge, or publish. The optional online reviewer can only add candidates; the deterministic verifier keeps final authority.
+The local provider resolves paths beneath configured roots, uses an allowlisted non-shell Git command subset, rejects unsafe refs/path traversal, preflights changed paths, and reads diffs one path at a time. The first 80 candidate paths consume the file budget even when later skipped, so no 81st candidate triggers blob metadata or content reads. It checks target and base-side deletion blobs, enforces 6,000 diff lines, a cumulative diff-byte budget, and 1,000,000 bytes per file, and skips binaries/generated/vendor paths. The UI preview is capped at 120,000 characters. GitHub reads metadata, trees, and file patches but does not clone, write, comment, apply, merge, or publish. The optional online reviewer can only add candidates; the deterministic verifier keeps final authority.
 
-Historical blob reads are guarded by a size check before `git show`. This avoids reading oversized historical blobs but remains a capacity/performance debt: metadata and blob availability can change between the checks, and large repositories need stronger streaming/caching design. Rules are deliberately regex/heuristic oriented, so they have language and context limitations; treat findings as drafts for human review.
+For a provable v0.1 boundary, a local source must use a physical `.git` directory inside the repository. Gitfiles (including linked worktrees and submodules), Git metadata symlinks/reparse points, `commondir`, `config.worktree`, object alternates, `include`/`includeIf`, modern or legacy dotted executable filters, partial-clone/promisor or external-helper configuration, and config that redirects worktree/attributes/excludes are rejected. Every Git invocation also sets `GIT_NO_LAZY_FETCH=1`. Supporting those layouts safely is future work, not an implicit compatibility claim.
+
+Persistence uses one configured `SecretSanitizer`: schema keys, paths, identifiers and ordinary evidence remain exact, while Authorization values, contextual assignments, known provider prefixes and configured GitHub/OpenAI secrets are redacted in SQLite, API results and artifacts. Rules remain deliberately AST/regex/heuristic oriented, so they have language and context limitations; treat findings as drafts for human review.
 
 ## Evaluate and verify
 
@@ -101,7 +105,9 @@ npm --prefix frontend run build
 npm --prefix frontend audit
 ```
 
-`offline_baseline.json` is a preserved fresh run for this revision; timing varies by machine. Real GitHub PR precision/recall, online LLM quality, human acceptance, token use, and actual CNY cost are TODO because they have not been measured.
+The latest Windows verification completed 128 Python tests with 1 POSIX-only skip, 9 frontend tests, the production build, and an npm high-severity audit with zero reported vulnerabilities. Start/stop smoke verification also checked backend health, frontend HTTP 200, process termination, and PID-file cleanup.
+
+`offline_baseline.json` is a preserved fresh run for this revision; timing varies by machine. Ordinary reviews deliberately return `null` for precision/recall/F1, severity, localization and test-gap quality because they have no independent truth. The Evaluation tab explicitly runs `POST /evaluations`. Real GitHub PR precision/recall, online LLM quality, human acceptance, token use, and actual CNY cost are TODO because they have not been measured.
 
 ## Project notes
 

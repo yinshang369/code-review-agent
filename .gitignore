@@ -7,6 +7,8 @@ runtime/
 eval_results/evaluation_*.json
 eval_results/*.json
 !eval_results/offline_baseline.json
+!eval_results/real_pr_pilot_openshift_165.json
+!eval_results/real_pr_online_deepseek_20.json
 frontend/node_modules/
 frontend/.npm-cache/
 frontend/dist/

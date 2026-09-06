@@ -9,7 +9,7 @@ from typing import Annotated, Literal
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .domain import ReviewFocus, ReviewMode
 from .evaluation import run_evaluation
@@ -36,7 +36,22 @@ class _ReviewPayload(BaseModel):
     focus_categories: tuple[ReviewFocus, ...] = tuple(ReviewFocus)
     base_ref: str | None = None
     head_ref: str | None = None
-    uncommitted: bool = True
+    uncommitted: bool | None = None
+
+    @model_validator(mode="after")
+    def validate_source_contract(self):
+        if self.source.kind == "github":
+            if self.mode is not ReviewMode.CHANGESET:
+                raise ValueError("GitHub sources support changeset mode only")
+            if self.base_ref or self.head_ref or self.uncommitted is not None:
+                raise ValueError("GitHub sources do not accept local Git options")
+            return self
+        working_tree = True if self.uncommitted is None else self.uncommitted
+        if working_tree and (self.base_ref or self.head_ref):
+            raise ValueError("working-tree reviews do not accept base/head refs")
+        if not working_tree and not (self.base_ref and self.head_ref):
+            raise ValueError("historical reviews require both base/head refs")
+        return self
 
 
 class _LocalValidationPayload(BaseModel):
@@ -57,13 +72,28 @@ def create_app(service: ReviewService | None = None) -> FastAPI:
     def reviews(payload: _ReviewPayload) -> dict:
         return review_service.create_review(
             payload.source.model_dump(), mode=payload.mode, base_ref=payload.base_ref,
-            head_ref=payload.head_ref, uncommitted=payload.uncommitted, focus_categories=payload.focus_categories,
+            head_ref=payload.head_ref,
+            uncommitted=(
+                True
+                if payload.source.kind == "local" and payload.uncommitted is None
+                else payload.uncommitted
+            ),
+            focus_categories=payload.focus_categories,
         )
 
     @application.post("/reviews/stream")
     def review_stream(payload: _ReviewPayload) -> StreamingResponse:
         def event_source():
-            for name, event in review_service.stream_review(payload.source.model_dump(), mode=payload.mode, base_ref=payload.base_ref, head_ref=payload.head_ref, uncommitted=payload.uncommitted, focus_categories=payload.focus_categories):
+            for name, event in review_service.stream_review(
+                payload.source.model_dump(), mode=payload.mode, base_ref=payload.base_ref,
+                head_ref=payload.head_ref,
+                uncommitted=(
+                    True
+                    if payload.source.kind == "local" and payload.uncommitted is None
+                    else payload.uncommitted
+                ),
+                focus_categories=payload.focus_categories,
+            ):
                 yield f"event: {name}\ndata: {json.dumps(event, separators=(',', ':'))}\n\n"
                 if name == "result":
                     return

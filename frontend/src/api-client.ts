@@ -9,7 +9,7 @@ export interface ReviewRequest {
   mode: ReviewMode
   base_ref?: string
   head_ref?: string
-  uncommitted: boolean
+  uncommitted?: boolean
   focus_categories: ReviewFocus[]
 }
 
@@ -56,6 +56,14 @@ export interface StreamHandlers {
   onError: (message: string) => void
 }
 
+export interface EvaluationReport {
+  case_count: number
+  labels: string[]
+  cases: Record<string, unknown>[]
+  metrics: Record<string, number | null>
+  task_success: boolean
+}
+
 function errorMessage(value: unknown): string {
   if (typeof value === 'string') return value
   if (value && typeof value === 'object') {
@@ -78,6 +86,10 @@ async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
 }
 
 export const reviewApi = {
+  async runEvaluation(): Promise<EvaluationReport> {
+    return (await apiFetch('/evaluations', { method: 'POST' })).json()
+  },
+
   async validateLocal(path: string): Promise<{ valid: boolean; repository: string; file_count: number }> {
     return (await apiFetch('/repositories/local/validate', { method: 'POST', body: JSON.stringify({ path }) })).json()
   },

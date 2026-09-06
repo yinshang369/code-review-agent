@@ -48,8 +48,8 @@ class GitHubProvider:
         )
 
     def snapshot(self, pr_url: str, *, mode: ReviewMode) -> RepositorySnapshot:
-        if mode is ReviewMode.MAINTENANCE:
-            raise GitHubProviderError("GitHub PR sources support changeset or combined mode only")
+        if mode is not ReviewMode.CHANGESET:
+            raise GitHubProviderError("GitHub PR sources support changeset mode only")
         source = self._parse_pr_url(pr_url)
         prefix = f"/repos/{source.owner}/{source.repository}/pulls/{source.number}"
         metadata = self._get_json(prefix)

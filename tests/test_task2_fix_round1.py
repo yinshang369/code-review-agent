@@ -126,8 +126,8 @@ def test_diff_only_python_fallback_reports_explicit_rules_at_real_hunk_lines():
     assert all(finding.changed_line for finding in by_rule.values())
 
 
-def test_store_redacts_common_and_high_entropy_tokens_from_raw_sqlite(tmp_path):
-    """Listing only a few providers would leave novel provider and high-entropy tokens persisted."""
+def test_store_redacts_known_provider_tokens_but_preserves_normal_evidence(tmp_path):
+    """Known provider prefixes are secrets; an ordinary identifier is exact evidence."""
     from code_review_agent.store import ReviewStore
     from code_review_agent.verifier import VerificationResult
 
@@ -144,7 +144,8 @@ def test_store_redacts_common_and_high_entropy_tokens_from_raw_sqlite(tmp_path):
     store.add_draft_comment(review_id, finding_id, " ".join(tokens))
 
     contents = (tmp_path / "reviews.sqlite").read_bytes().decode("utf-8", "ignore")
-    assert all(token not in contents for token in tokens)
+    assert all(token not in contents for token in tokens[:2])
+    assert tokens[2] in contents
 
 
 def test_open_close_must_follow_assignment_without_same_name_rebind():
@@ -229,8 +230,8 @@ def test_full_source_conditional_close_does_not_prove_handle_is_closed():
     assert [(finding.line, finding.rule_id) for finding in findings if finding.rule_id == "PY005"] == [(1, "PY005")]
 
 
-def test_store_redacts_pure_hex_and_lowercase_token_like_strings(tmp_path):
-    """Only entropy-class matching would leave ordinary-looking long credentials in SQLite."""
+def test_store_preserves_unconfigured_long_identifiers(tmp_path):
+    """Entropy alone must not destroy paths, identifiers, or exact evidence."""
     from code_review_agent.store import ReviewStore
     from code_review_agent.verifier import VerificationResult
 
@@ -247,4 +248,4 @@ def test_store_redacts_pure_hex_and_lowercase_token_like_strings(tmp_path):
     store.add_draft_comment(review_id, finding_id, " ".join(tokens))
 
     contents = (tmp_path / "reviews.sqlite").read_bytes().decode("utf-8", "ignore")
-    assert all(token not in contents for token in tokens)
+    assert all(token in contents for token in tokens)

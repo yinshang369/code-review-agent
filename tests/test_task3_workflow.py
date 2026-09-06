@@ -183,6 +183,139 @@ def test_online_supplement_uses_its_own_rule_and_rejects_unchanged_lines():
     assert len(findings) == 1 and findings[0].rule_id == "LLM001" and findings[0].detector == "openai_compatible_supplement"
 
 
+def test_online_supplement_accepts_deepseek_location_inside_evidence():
+    """DeepSeek's observed nested evidence shape must not discard a valid changed-line finding."""
+    from code_review_agent.diff_parser import parse_unified_diff
+    from code_review_agent.reviewer import OpenAICompatibleSupplement
+
+    file = parse_unified_diff(
+        "diff --git a/src/a.py b/src/a.py\n--- a/src/a.py\n+++ b/src/a.py\n"
+        "@@ -1,2 +1,2 @@\n old = 1\n+new = 2\n"
+    )[0]
+    file = file.__class__(
+        path=file.path,
+        patch=file.patch,
+        hunks=file.hunks,
+        content="old = 1\nnew = 2\n",
+    )
+
+    findings = OpenAICompatibleSupplement._parse(
+        {
+            "findings": [
+                {
+                    "rule_id": "LLM001",
+                    "severity": "medium",
+                    "evidence": {"path": "src/a.py", "line": 2, "excerpt": "new = 2"},
+                    "description": "The changed assignment needs validation.",
+                }
+            ]
+        },
+        (file,),
+    )
+
+    assert [(item.path, item.line, item.rule_id) for item in findings] == [
+        ("src/a.py", 2, "LLM001")
+    ]
+    assert "changed assignment needs validation" in findings[0].message
+
+
+def test_online_supplement_uses_configured_timeout_and_explicit_location_schema(monkeypatch):
+    """A provider-compatible call must get enough time and an unambiguous response contract."""
+    from code_review_agent.diff_parser import parse_unified_diff
+    from code_review_agent.reviewer import OpenAICompatibleSupplement
+
+    captured: dict[str, object] = {}
+
+    class Response:
+        status_code = 200
+
+        @staticmethod
+        def raise_for_status() -> None:
+            return None
+
+        @staticmethod
+        def json() -> dict[str, object]:
+            return {
+                "model": "deepseek-v4-flash",
+                "choices": [
+                    {
+                        "finish_reason": "stop",
+                        "message": {
+                            "content": '{"findings":[{"path":"src/a.py","line":2}]}'
+                        },
+                    }
+                ],
+                "usage": {"prompt_tokens": 12, "completion_tokens": 5},
+            }
+
+    def fake_post(url, *, headers, json, timeout):
+        captured.update(url=url, headers=headers, payload=json, timeout=timeout)
+        return Response()
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+    file = parse_unified_diff(
+        "diff --git a/src/a.py b/src/a.py\n--- a/src/a.py\n+++ b/src/a.py\n"
+        "@@ -1,2 +1,2 @@\n old = 1\n+new = 2\n"
+    )[0]
+    file = file.__class__(
+        path=file.path,
+        patch=file.patch,
+        hunks=file.hunks,
+        content="old = 1\nnew = 2\n",
+    )
+    reviewer = OpenAICompatibleSupplement(
+        base_url="https://example.invalid/v1",
+        api_key="secret-value",
+        model="deepseek-chat",
+        timeout_seconds=90.0,
+    )
+
+    result = reviewer.review((file,))
+
+    assert captured["timeout"] == 90.0
+    assert result.succeeded is True
+    assert result.prompt_tokens == 12
+    assert len(result.findings) == 1
+    system_prompt = captured["payload"]["messages"][0]["content"]
+    supplied_file = json.loads(captured["payload"]["messages"][1]["content"])[0]
+    assert '"path"' in system_prompt and '"line"' in system_prompt
+    assert supplied_file["patch"] == file.patch
+
+
+def test_graph_trace_distinguishes_successful_online_call_from_offline_fallback():
+    """A zero-finding online response must remain distinguishable from a swallowed provider failure."""
+    from code_review_agent.graph import ReviewGraph
+
+    file = RepositoryFile(
+        path="src/app.py",
+        content="old = 1\nnew = 2\n",
+        patch="@@ -1 +1,2 @@\n old = 1\n+new = 2\n",
+    )
+    online_result = type(
+        "OnlineResult",
+        (),
+        {
+            "findings": (),
+            "metadata": {
+                "status": "succeeded",
+                "latency_ms": 1234.0,
+                "prompt_tokens": 100,
+                "completion_tokens": 20,
+                "response_findings": 0,
+                "accepted_candidates": 0,
+            },
+        },
+    )()
+    reviewer = type("Reviewer", (), {"review": lambda self, files: online_result})()
+    snapshot = RepositorySnapshot(LocalSource(Path(".")), ReviewMode.CHANGESET, (file,), "demo")
+
+    run = ReviewGraph(reviewer).run(snapshot, available_test_paths=())
+
+    context_event = next(event for event in run.trace if event["node"] == "context_collector")
+    assert context_event["metadata"]["online_review"]["status"] == "succeeded"
+    assert context_event["metadata"]["online_review"]["prompt_tokens"] == 100
+
+
 def test_evaluation_report_exposes_literal_expected_labels(tmp_path: Path):
     """Expected truth must be declared fixtures, never copied from analyzer predictions."""
     from code_review_agent.evaluation import run_evaluation

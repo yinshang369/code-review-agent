@@ -97,8 +97,8 @@ def test_diff_only_unreachable_close_does_not_manage_handle(added_lines):
     ] == [("PY005", 21)]
 
 
-def test_store_redacts_token_repository_and_evidence_path_from_sqlite_bytes(tmp_path):
-    """Every user-controlled string column must pass through the same redactor."""
+def test_store_preserves_unconfigured_identifier_in_paths_and_evidence(tmp_path):
+    """An unconfigured identifier must remain exact across audit columns."""
     from code_review_agent.store import ReviewStore
     from code_review_agent.verifier import RejectedFinding, VerificationResult
 
@@ -130,4 +130,4 @@ def test_store_redacts_token_repository_and_evidence_path_from_sqlite_bytes(tmp_
     store.save_evaluation(review_id, {token: token})
 
     database = (tmp_path / "reviews.sqlite").read_bytes().decode("utf-8", "ignore")
-    assert token not in database
+    assert token in database

@@ -19,7 +19,7 @@ from .providers import GitHubProvider, LocalGitProvider
 from .providers.local_git import MAX_FILE_BYTES
 from .reviewer import OpenAICompatibleSupplement
 from .settings import Settings
-from .store import ReviewStore, sanitize_value
+from .store import ReviewStore, SecretSanitizer
 
 
 class ReviewRequestError(ValueError):
@@ -37,10 +37,20 @@ class ReviewService:
         self.settings = settings
         self.runtime_root = Path(runtime_root)
         self.runtime_root.mkdir(parents=True, exist_ok=True)
-        self.store = ReviewStore(self.runtime_root / "reviews.sqlite")
+        self.sanitizer = SecretSanitizer(
+            tuple(secret for secret in (settings.github_token, settings.reviewer_api_key) if secret)
+        )
+        self.store = ReviewStore(
+            self.runtime_root / "reviews.sqlite", sanitizer=self.sanitizer
+        )
         self._github_transport = github_transport
         supplement = (
-            OpenAICompatibleSupplement(base_url=settings.reviewer_base_url, api_key=settings.reviewer_api_key, model=settings.reviewer_model)
+            OpenAICompatibleSupplement(
+                base_url=settings.reviewer_base_url,
+                api_key=settings.reviewer_api_key,
+                model=settings.reviewer_model,
+                timeout_seconds=settings.reviewer_timeout_seconds,
+            )
             if settings.reviewer_base_url and settings.reviewer_api_key else None
         )
         self.graph = ReviewGraph(supplement)
@@ -52,13 +62,19 @@ class ReviewService:
         mode: ReviewMode | str,
         base_ref: str | None = None,
         head_ref: str | None = None,
-        uncommitted: bool = True,
+        uncommitted: bool | None = None,
         focus_categories: tuple[ReviewFocus | str, ...] = _DEFAULT_FOCUS,
         on_event: Callable[[dict[str, Any]], None] | None = None,
     ) -> dict[str, Any]:
         mode = ReviewMode(mode)
         focus_categories = _normalize_focus(focus_categories)
         source_data = dict(source)
+        self._validate_source_contract(source_data, mode, base_ref, head_ref, uncommitted)
+        working_tree = (
+            True
+            if source_data.get("kind") == "local" and uncommitted is None
+            else uncommitted
+        )
         repository = str(source_data.get("path") or source_data.get("url") or "unknown")
         review_id = self.store.create_review(repository=repository, mode=mode.value, metadata={"status": "in_progress"})
         artifact_dir = self.runtime_root / "artifacts" / str(review_id)
@@ -66,17 +82,21 @@ class ReviewService:
         trace: list[dict[str, Any]] = []
 
         def persist_event(event: dict[str, Any]) -> None:
-            safe_event = sanitize_value(event)
+            safe_event = self.sanitizer.sanitize(event)
             trace.append(safe_event)
             self.store.record_event(review_id, str(safe_event["node"]), safe_event)
             if on_event is not None:
                 on_event(safe_event)
 
         try:
-            snapshot = self._snapshot(source_data, mode, base_ref, head_ref, uncommitted)
+            snapshot = self._snapshot(source_data, mode, base_ref, head_ref, working_tree)
             snapshot = self._hydrate_local_text(snapshot)
-            available_test_paths = self._available_test_paths(snapshot)
-            test_index_complete = snapshot.available_paths_complete
+            available_test_paths, test_index_complete = self._available_test_paths(snapshot)
+            snapshot = replace(
+                snapshot,
+                available_paths=available_test_paths,
+                available_paths_complete=test_index_complete,
+            )
             run = self.graph.run(
                 snapshot,
                 available_test_paths=available_test_paths,
@@ -90,11 +110,17 @@ class ReviewService:
                 comment_id = self.store.add_draft_comment(review_id, finding_id, comment["body"], path=comment["path"], line=comment["line"], rule_id=comment["rule_id"])
                 comments.append({"id": comment_id, **comment})
             metrics = asdict(calculate_metrics(
-                run.verification.accepted,
+                (),
                 run.verification.accepted,
                 candidate_count=len(run.candidates),
                 rejected_count=len(run.verification.rejected),
             ))
+            for quality_metric in (
+                "literal_precision", "literal_recall", "literal_f1",
+                "high_severity_recall", "line_localization_within_2",
+                "severity_accuracy", "severity_macro_f1", "test_gap_recall",
+            ):
+                metrics[quality_metric] = None
             severity_counts = Counter(item.severity.value for item in run.verification.accepted)
             risk_counts = {
                 "critical_or_high": severity_counts["critical"] + severity_counts["high"],
@@ -127,7 +153,7 @@ class ReviewService:
             }
             self._write_artifacts(artifact_dir, snapshot, result, run)
             self.store.update_review_metadata(review_id, {"status": "completed", "artifact_dir": str(artifact_dir)})
-            return sanitize_value(result)
+            return self.sanitizer.sanitize(result)
 
         except Exception as error:
             event = {"sequence": len(trace) + 1, "timestamp": _timestamp(), "node": "run", "status": "failed", "metadata": {"error": str(error)}}
@@ -139,7 +165,7 @@ class ReviewService:
             self._write_json(artifact_dir / "trace.jsonl", trace, lines=True)
             self._write_json(artifact_dir / "result.json", result)
             self.store.update_review_metadata(review_id, {"status": "failed", "artifact_dir": str(artifact_dir)})
-            return sanitize_value(result)
+            return self.sanitizer.sanitize(result)
 
     def stream_review(self, source: Mapping[str, Any], **kwargs: Any):
         """Yield progress as the worker runs, rather than buffering a completed review."""
@@ -175,7 +201,10 @@ class ReviewService:
         snapshot = LocalGitProvider(self.settings).snapshot(path, mode=ReviewMode.CHANGESET)
         return {"valid": True, "repository": snapshot.repository, "file_count": len(snapshot.files)}
 
-    def _snapshot(self, source: Mapping[str, Any], mode: ReviewMode, base_ref: str | None, head_ref: str | None, uncommitted: bool):
+    def _snapshot(
+        self, source: Mapping[str, Any], mode: ReviewMode, base_ref: str | None,
+        head_ref: str | None, uncommitted: bool | None,
+    ):
         kind = source.get("kind")
         if kind == "local":
             path = source.get("path")
@@ -192,6 +221,25 @@ class ReviewService:
                 raise ReviewRequestError("GitHub review sources do not accept local Git revisions")
             return GitHubProvider(self.settings, transport=self._github_transport).snapshot(url, mode=mode)
         raise ReviewRequestError("source kind must be local or github")
+
+    @staticmethod
+    def _validate_source_contract(
+        source: Mapping[str, Any], mode: ReviewMode, base_ref: str | None,
+        head_ref: str | None, uncommitted: bool | None,
+    ) -> None:
+        kind = source.get("kind")
+        if kind == "local":
+            working_tree = True if uncommitted is None else uncommitted
+            if working_tree and (base_ref or head_ref):
+                raise ReviewRequestError("working-tree reviews do not accept base/head refs")
+            if not working_tree and not (base_ref and head_ref):
+                raise ReviewRequestError("historical reviews require both base/head refs")
+            return
+        if kind == "github":
+            if mode is not ReviewMode.CHANGESET:
+                raise ReviewRequestError("GitHub sources support changeset mode only")
+            if base_ref or head_ref or uncommitted is not None:
+                raise ReviewRequestError("GitHub review sources do not accept local Git options")
 
     def _hydrate_local_text(self, snapshot):
         if not isinstance(snapshot.source, LocalSource):
@@ -217,20 +265,21 @@ class ReviewService:
                 hydrated.append(file)
         return replace(snapshot, files=tuple(hydrated))
 
-    def _available_test_paths(self, snapshot) -> tuple[str, ...]:
+    def _available_test_paths(self, snapshot) -> tuple[tuple[str, ...], bool]:
         if isinstance(snapshot.source, LocalSource):
             root = snapshot.source.path.resolve()
+            provider = LocalGitProvider(self.settings)
             if snapshot.head_ref:
-                return tuple(sorted(path for path in LocalGitProvider(self.settings).list_paths_at_ref(root, snapshot.head_ref) if _is_test_path(path)))
-            paths = []
-            for candidate in root.rglob("*"):
-                if not candidate.is_file() or not _within(candidate.resolve(), root):
-                    continue
-                relative = candidate.relative_to(root).as_posix()
-                if _is_test_path(relative):
-                    paths.append(relative)
-            return tuple(sorted(paths))
-        return tuple(sorted(path for path in (snapshot.available_paths or tuple(file.path for file in snapshot.files)) if _is_test_path(path)))
+                paths = provider.list_paths_at_ref(root, snapshot.head_ref, limit=81)
+            else:
+                paths = provider.list_worktree_paths(root, limit=81)
+            complete = len(paths) <= 80
+            return tuple(sorted(path for path in paths[:80] if _is_test_path(path))), complete
+        paths = snapshot.available_paths or tuple(file.path for file in snapshot.files)
+        return (
+            tuple(sorted(path for path in paths if _is_test_path(path))),
+            snapshot.available_paths_complete,
+        )
 
     def _write_artifacts(self, directory: Path, snapshot, result: dict[str, Any], run) -> None:
         self._write_json(directory / "scope.json", {"repository": snapshot.repository, "mode": snapshot.mode.value, "files": [file.path for file in snapshot.files], "skipped_files": list(snapshot.skipped_files), "test_index_complete": snapshot.available_paths_complete})
@@ -242,9 +291,8 @@ class ReviewService:
         self._write_json(directory / "trace.jsonl", result["trace"], lines=True)
         self._write_json(directory / "result.json", result)
 
-    @staticmethod
-    def _write_json(path: Path, value: Any, *, lines: bool = False) -> None:
-        safe = sanitize_value(value)
+    def _write_json(self, path: Path, value: Any, *, lines: bool = False) -> None:
+        safe = self.sanitizer.sanitize(value)
         with path.open("w", encoding="utf-8") as destination:
             if lines:
                 for item in safe:
@@ -252,9 +300,8 @@ class ReviewService:
             else:
                 json.dump(safe, destination, sort_keys=True, indent=2, default=str)
 
-    @staticmethod
-    def _write_text(path: Path, value: str) -> None:
-        path.write_text(sanitize_value(value), encoding="utf-8")
+    def _write_text(self, path: Path, value: str) -> None:
+        path.write_text(self.sanitizer.sanitize(value), encoding="utf-8")
 
 
 def _finding_dict(finding: Finding) -> dict[str, Any]:

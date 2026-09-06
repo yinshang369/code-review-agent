@@ -68,6 +68,47 @@ export function normalizeFocus(values: string[]): ReviewFocus[] {
   return selected.length ? selected : [...allFocus]
 }
 
+export interface ReviewRequestInput {
+  sourceKind: 'local' | 'github'
+  value: string
+  mode: 'changeset' | 'maintenance' | 'combined'
+  uncommitted: boolean
+  baseRef: string
+  headRef: string
+  focusCategories: string[]
+}
+
+export function buildReviewRequest(input: ReviewRequestInput) {
+  const focus = normalizeFocus(input.focusCategories)
+  if (input.sourceKind === 'github') {
+    if (input.mode !== 'changeset') throw new Error('GitHub pull requests support changeset mode only.')
+    return {
+      source: { kind: 'github' as const, url: input.value },
+      mode: 'changeset' as const,
+      focus_categories: focus,
+    }
+  }
+  if (input.uncommitted) {
+    return {
+      source: { kind: 'local' as const, path: input.value },
+      mode: input.mode,
+      uncommitted: true,
+      focus_categories: focus,
+    }
+  }
+  const base = input.baseRef.trim()
+  const head = input.headRef.trim()
+  if (!base || !head) throw new Error('Base and head refs are required for historical reviews.')
+  return {
+    source: { kind: 'local' as const, path: input.value },
+    mode: input.mode,
+    base_ref: base,
+    head_ref: head,
+    uncommitted: false,
+    focus_categories: focus,
+  }
+}
+
 /** Decode complete SSE frames from arbitrary network chunks. */
 export function parseSseChunks(chunks: string[]): SseFrame[] {
   const parser = createSseChunkParser()

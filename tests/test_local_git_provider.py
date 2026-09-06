@@ -182,8 +182,9 @@ def test_changeset_applies_file_count_diff_line_and_file_size_limits(repository:
     )
 
     assert len(snapshot.files) == 80
-    assert "src/too_large.py" in snapshot.skipped_files
-    assert "src/too_many_lines.py" in snapshot.skipped_files
+    assert "src/small_080.py" in snapshot.skipped_files
+    assert "src/too_large.py" not in snapshot.skipped_files
+    assert "src/too_many_lines.py" not in snapshot.skipped_files
 
 
 @pytest.mark.parametrize("candidate", ["../outside", "not-a-repository"])

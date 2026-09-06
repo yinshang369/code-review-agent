@@ -14,7 +14,10 @@ from .domain import Finding
 from .verifier import VerificationResult
 
 
-_SECRET_KEYS = ("token", "secret", "password", "authorization", "credential", "api_key", "apikey")
+_SECRET_FIELDS = {
+    "api_key", "apikey", "authorization", "credential", "github_token",
+    "openai_api_key", "password", "reviewer_api_key", "secret", "token",
+}
 _COUNTABLE_TABLES = {"evidence", "draft_comments", "events", "evaluations"}
 _SECRET_ASSIGNMENT = re.compile(
     r"(?P<prefix>\b(?:api[_-]?key|secret|password|token|credential)\b\s*[:=]\s*['\"]?)(?P<value>[^\s'\";,]+)(?P<suffix>['\"]?)",
@@ -33,19 +36,47 @@ _SECRET_TEXT = re.compile(
     r"|(?:\bAKIA[A-Z0-9]{16}\b)"
     r"|(?:\bsk-(?:proj-)?[A-Za-z0-9_-]{16,}\b)"
     r"|(?:\bAIza[A-Za-z0-9_-]{20,}\b)"
-    # Generic credential fallback intentionally excludes underscores: workflow node
-    # names such as ``context_collector`` are audit data, not credentials.
-    r"|(?:\b[A-Za-z0-9-]{16,}\b)"
-    r"|(?:\b[A-Za-z0-9_-]{40,}\b)"
-    r"|(?:(?=[A-Za-z0-9_~+./=-]{16,}\b)(?=[A-Za-z0-9_~+./=-]*[a-z])(?=[A-Za-z0-9_~+./=-]*[A-Z])(?=[A-Za-z0-9_~+./=-]*\d)[A-Za-z0-9_~+./=-]{16,})"
 )
+
+
+class SecretSanitizer:
+    """Redact contextual or configured secrets without changing audit schemas."""
+
+    def __init__(self, configured_secrets: tuple[str, ...] = ()) -> None:
+        self._configured_secrets = tuple(
+            sorted({secret for secret in configured_secrets if secret}, key=len, reverse=True)
+        )
+
+    def sanitize(self, value: Any) -> Any:
+        if isinstance(value, Mapping):
+            cleaned: dict[Any, Any] = {}
+            for key, item in value.items():
+                if _is_secret_field(str(key)):
+                    cleaned[key] = "[redacted]" if item is not None else None
+                else:
+                    cleaned[key] = self.sanitize(item)
+            return cleaned
+        if isinstance(value, list | tuple):
+            return [self.sanitize(item) for item in value]
+        return self._redact_text(value) if isinstance(value, str) else value
+
+    def json(self, value: Mapping[str, Any]) -> str:
+        return json.dumps(self.sanitize(value), sort_keys=True, separators=(",", ":"), default=str)
+
+    def _redact_text(self, value: str) -> str:
+        redacted = value
+        for secret in self._configured_secrets:
+            redacted = redacted.replace(secret, "[redacted]")
+        assigned = _SECRET_ASSIGNMENT.sub(r"\g<prefix>[redacted]\g<suffix>", redacted)
+        return _SECRET_TEXT.sub("[redacted]", assigned)
 
 
 class ReviewStore:
     """Serializes writes through one connection; this is deliberately not multi-process storage."""
 
-    def __init__(self, database_path: Path | str) -> None:
+    def __init__(self, database_path: Path | str, *, sanitizer: SecretSanitizer | None = None) -> None:
         self._lock = RLock()
+        self.sanitizer = sanitizer or SecretSanitizer()
         self._connection = sqlite3.connect(Path(database_path), check_same_thread=False)
         self._connection.row_factory = sqlite3.Row
         with self._lock:
@@ -96,7 +127,7 @@ class ReviewStore:
         with self._lock:
             cursor = self._connection.execute(
                 "INSERT INTO reviews(repository, mode, metadata_json) VALUES (?, ?, ?)",
-                (_redact(repository), _redact(mode), _json_without_secrets(metadata or {})),
+                (self._text(repository), self._text(mode), self._json(metadata or {})),
             )
             self._connection.commit()
             return int(cursor.lastrowid)
@@ -117,17 +148,17 @@ class ReviewStore:
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                review_id, _redact(finding.title), _redact(finding.message), _redact(finding.severity.value),
-                _redact(finding.category), finding.confidence, _redact(finding.detector), _redact(finding.rule_id),
-                int(finding.changed_line), _redact(finding.status.value), _redact(finding.impact),
-                _redact(finding.recommendation), _redact(finding.patch_preview), _redact(rejected_reason),
+                review_id, self._text(finding.title), self._text(finding.message), self._text(finding.severity.value),
+                self._text(finding.category), finding.confidence, self._text(finding.detector), self._text(finding.rule_id),
+                int(finding.changed_line), self._text(finding.status.value), self._text(finding.impact),
+                self._text(finding.recommendation), self._text(finding.patch_preview), self._text(rejected_reason),
             ),
         )
         finding_id = int(cursor.lastrowid)
         self._connection.executemany(
             "INSERT INTO evidence(finding_id, path, line_start, line_end, excerpt) VALUES (?, ?, ?, ?, ?)",
             [
-                (finding_id, _redact(item.path), item.line_start, item.line_end, _redact(item.excerpt))
+                (finding_id, self._text(item.path), item.line_start, item.line_end, self._text(item.excerpt))
                 for item in finding.evidence
             ],
         )
@@ -137,7 +168,7 @@ class ReviewStore:
         with self._lock:
             cursor = self._connection.execute(
                 "INSERT INTO draft_comments(review_id, finding_id, body, path, line, rule_id) VALUES (?, ?, ?, ?, ?, ?)",
-                (review_id, finding_id, _redact(body), _redact(path), line, _redact(rule_id)),
+                (review_id, finding_id, self._text(body), self._text(path), line, self._text(rule_id)),
             )
             self._connection.commit()
             return int(cursor.lastrowid)
@@ -146,7 +177,7 @@ class ReviewStore:
         with self._lock:
             cursor = self._connection.execute(
                 "INSERT INTO events(review_id, status, metadata_json) VALUES (?, ?, ?)",
-                (review_id, _redact(status), _json_without_secrets(metadata or {})),
+                (review_id, self._text(status), self._json(metadata or {})),
             )
             self._connection.commit()
             return int(cursor.lastrowid)
@@ -155,7 +186,7 @@ class ReviewStore:
         with self._lock:
             cursor = self._connection.execute(
                 "INSERT INTO evaluations(review_id, metrics_json) VALUES (?, ?)",
-                (review_id, _json_without_secrets(metrics)),
+                (review_id, self._json(metrics)),
             )
             self._connection.commit()
             return int(cursor.lastrowid)
@@ -176,10 +207,10 @@ class ReviewStore:
             if row is None:
                 raise KeyError(f"review {review_id} does not exist")
             existing = json.loads(row["metadata_json"])
-            existing.update(_without_secrets(metadata))
+            existing.update(self.sanitizer.sanitize(metadata))
             self._connection.execute(
                 "UPDATE reviews SET metadata_json = ? WHERE id = ?",
-                (_json_without_secrets(existing), review_id),
+                (self._json(existing), review_id),
             )
             self._connection.commit()
 
@@ -220,34 +251,20 @@ class ReviewStore:
         with self._lock:
             self._connection.close()
 
+    def _text(self, value: str | None) -> str | None:
+        return self.sanitizer.sanitize(value)
 
-def _json_without_secrets(value: Mapping[str, Any]) -> str:
-    return json.dumps(_without_secrets(value), sort_keys=True, separators=(",", ":"), default=str)
-
-
-def _without_secrets(value: Any) -> Any:
-    if isinstance(value, Mapping):
-        cleaned: dict[str, Any] = {}
-        for key, item in value.items():
-            key_text = str(key)
-            if any(term in key_text.casefold() for term in _SECRET_KEYS):
-                continue
-            # This is generated exclusively by ReviewService under its runtime root;
-            # redacting it would make persisted reviews impossible to retrieve.
-            cleaned[_redact(key_text) or key_text] = str(item) if key_text == "artifact_dir" else _without_secrets(item)
-        return cleaned
-    if isinstance(value, list | tuple):
-        return [_without_secrets(item) for item in value]
-    return _redact(value) if isinstance(value, str) else value
+    def _json(self, value: Mapping[str, Any]) -> str:
+        return self.sanitizer.json(value)
 
 
-def _redact(value: str | None) -> str | None:
-    if value is None:
-        return None
-    assigned = _SECRET_ASSIGNMENT.sub(r"\g<prefix>[redacted]\g<suffix>", value)
-    return _SECRET_TEXT.sub("[redacted]", assigned)
+def _is_secret_field(key: str) -> bool:
+    normalized = key.casefold().replace("-", "_").strip()
+    return normalized in _SECRET_FIELDS or normalized.endswith(
+        ("_api_key", "_authorization", "_credential", "_password", "_secret")
+    )
 
 
-def sanitize_value(value: Any) -> Any:
+def sanitize_value(value: Any, configured_secrets: tuple[str, ...] = ()) -> Any:
     """Public boundary sanitizer for API payloads and on-disk review artifacts."""
-    return _without_secrets(value)
+    return SecretSanitizer(configured_secrets).sanitize(value)

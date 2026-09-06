@@ -10,7 +10,8 @@
         {
           "line": 1,
           "path": "src/py-eval.py",
-          "rule_id": "PY001"
+          "rule_id": "PY001",
+          "severity": "high"
         }
       ],
       "label": "python-security",
@@ -20,12 +21,8 @@
         {
           "line": 1,
           "path": "src/py-eval.py",
-          "rule_id": "PY001"
-        },
-        {
-          "line": 1,
-          "path": "src/py-eval.py",
-          "rule_id": "TEST001"
+          "rule_id": "PY001",
+          "severity": "high"
         }
       ]
     },
@@ -38,7 +35,8 @@
         {
           "line": 1,
           "path": "src/py-shell.py",
-          "rule_id": "PY002"
+          "rule_id": "PY002",
+          "severity": "high"
         }
       ],
       "label": "python-security",
@@ -48,12 +46,8 @@
         {
           "line": 1,
           "path": "src/py-shell.py",
-          "rule_id": "PY002"
-        },
-        {
-          "line": 1,
-          "path": "src/py-shell.py",
-          "rule_id": "TEST001"
+          "rule_id": "PY002",
+          "severity": "high"
         }
       ]
     },
@@ -66,7 +60,8 @@
         {
           "line": 1,
           "path": "src/py-mutable-default.py",
-          "rule_id": "PY004"
+          "rule_id": "PY004",
+          "severity": "medium"
         }
       ],
       "label": "python-correctness",
@@ -76,12 +71,8 @@
         {
           "line": 1,
           "path": "src/py-mutable-default.py",
-          "rule_id": "PY004"
-        },
-        {
-          "line": 1,
-          "path": "src/py-mutable-default.py",
-          "rule_id": "TEST001"
+          "rule_id": "PY004",
+          "severity": "medium"
         }
       ]
     },
@@ -94,7 +85,8 @@
         {
           "line": 3,
           "path": "src/py-broad-except.py",
-          "rule_id": "PY003"
+          "rule_id": "PY003",
+          "severity": "medium"
         }
       ],
       "label": "python-correctness",
@@ -104,12 +96,8 @@
         {
           "line": 3,
           "path": "src/py-broad-except.py",
-          "rule_id": "PY003"
-        },
-        {
-          "line": 1,
-          "path": "src/py-broad-except.py",
-          "rule_id": "TEST001"
+          "rule_id": "PY003",
+          "severity": "medium"
         }
       ]
     },
@@ -122,7 +110,8 @@
         {
           "line": 1,
           "path": "src/py-open.py",
-          "rule_id": "PY005"
+          "rule_id": "PY005",
+          "severity": "medium"
         }
       ],
       "label": "python-correctness",
@@ -132,12 +121,8 @@
         {
           "line": 1,
           "path": "src/py-open.py",
-          "rule_id": "PY005"
-        },
-        {
-          "line": 1,
-          "path": "src/py-open.py",
-          "rule_id": "TEST001"
+          "rule_id": "PY005",
+          "severity": "medium"
         }
       ]
     },
@@ -150,7 +135,8 @@
         {
           "line": 1,
           "path": "web/ts-eval.ts",
-          "rule_id": "JS001"
+          "rule_id": "JS001",
+          "severity": "high"
         }
       ],
       "label": "typescript-security",
@@ -160,12 +146,8 @@
         {
           "line": 1,
           "path": "web/ts-eval.ts",
-          "rule_id": "JS001"
-        },
-        {
-          "line": 1,
-          "path": "web/ts-eval.ts",
-          "rule_id": "TEST001"
+          "rule_id": "JS001",
+          "severity": "high"
         }
       ]
     },
@@ -178,7 +160,8 @@
         {
           "line": 1,
           "path": "web/ts-html.ts",
-          "rule_id": "JS002"
+          "rule_id": "JS002",
+          "severity": "high"
         }
       ],
       "label": "typescript-security",
@@ -188,12 +171,8 @@
         {
           "line": 1,
           "path": "web/ts-html.ts",
-          "rule_id": "JS002"
-        },
-        {
-          "line": 1,
-          "path": "web/ts-html.ts",
-          "rule_id": "TEST001"
+          "rule_id": "JS002",
+          "severity": "high"
         }
       ]
     },
@@ -206,7 +185,8 @@
         {
           "line": 1,
           "path": "web/ts-any.ts",
-          "rule_id": "JS003"
+          "rule_id": "JS003",
+          "severity": "medium"
         }
       ],
       "label": "typescript-maintenance",
@@ -216,12 +196,8 @@
         {
           "line": 1,
           "path": "web/ts-any.ts",
-          "rule_id": "JS003"
-        },
-        {
-          "line": 1,
-          "path": "web/ts-any.ts",
-          "rule_id": "TEST001"
+          "rule_id": "JS003",
+          "severity": "medium"
         }
       ]
     },
@@ -234,7 +210,8 @@
         {
           "line": 1,
           "path": "web/ts-promise.ts",
-          "rule_id": "JS004"
+          "rule_id": "JS004",
+          "severity": "medium"
         }
       ],
       "label": "typescript-correctness",
@@ -244,12 +221,8 @@
         {
           "line": 1,
           "path": "web/ts-promise.ts",
-          "rule_id": "JS004"
-        },
-        {
-          "line": 1,
-          "path": "web/ts-promise.ts",
-          "rule_id": "TEST001"
+          "rule_id": "JS004",
+          "severity": "medium"
         }
       ]
     },
@@ -262,7 +235,8 @@
         {
           "line": 1,
           "path": "src/debug-output.py",
-          "rule_id": "GEN002"
+          "rule_id": "GEN002",
+          "severity": "low"
         }
       ],
       "label": "maintenance",
@@ -272,12 +246,8 @@
         {
           "line": 1,
           "path": "src/debug-output.py",
-          "rule_id": "GEN002"
-        },
-        {
-          "line": 1,
-          "path": "src/debug-output.py",
-          "rule_id": "TEST001"
+          "rule_id": "GEN002",
+          "severity": "low"
         }
       ]
     },
@@ -290,7 +260,8 @@
         {
           "line": 1,
           "path": "src/todo-marker.py",
-          "rule_id": "GEN003"
+          "rule_id": "GEN003",
+          "severity": "low"
         }
       ],
       "label": "maintenance",
@@ -300,12 +271,8 @@
         {
           "line": 1,
           "path": "src/todo-marker.py",
-          "rule_id": "GEN003"
-        },
-        {
-          "line": 1,
-          "path": "src/todo-marker.py",
-          "rule_id": "TEST001"
+          "rule_id": "GEN003",
+          "severity": "low"
         }
       ]
     },
@@ -318,7 +285,8 @@
         {
           "line": 1,
           "path": "src/secret-assignment.py",
-          "rule_id": "GEN001"
+          "rule_id": "GEN001",
+          "severity": "high"
         }
       ],
       "label": "maintenance",
@@ -328,12 +296,8 @@
         {
           "line": 1,
           "path": "src/secret-assignment.py",
-          "rule_id": "GEN001"
-        },
-        {
-          "line": 1,
-          "path": "src/secret-assignment.py",
-          "rule_id": "TEST001"
+          "rule_id": "GEN001",
+          "severity": "high"
         }
       ]
     },
@@ -346,7 +310,8 @@
         {
           "line": 1,
           "path": "src/duplicate-lines.py",
-          "rule_id": "GEN005"
+          "rule_id": "GEN005",
+          "severity": "low"
         }
       ],
       "label": "maintenance",
@@ -356,12 +321,8 @@
         {
           "line": 1,
           "path": "src/duplicate-lines.py",
-          "rule_id": "GEN005"
-        },
-        {
-          "line": 1,
-          "path": "src/duplicate-lines.py",
-          "rule_id": "TEST001"
+          "rule_id": "GEN005",
+          "severity": "low"
         }
       ]
     },
@@ -374,7 +335,8 @@
         {
           "line": 1,
           "path": "src/large-function.py",
-          "rule_id": "GEN004"
+          "rule_id": "GEN004",
+          "severity": "medium"
         }
       ],
       "label": "maintenance",
@@ -384,12 +346,8 @@
         {
           "line": 1,
           "path": "src/large-function.py",
-          "rule_id": "GEN004"
-        },
-        {
-          "line": 1,
-          "path": "src/large-function.py",
-          "rule_id": "TEST001"
+          "rule_id": "GEN004",
+          "severity": "medium"
         }
       ]
     },
@@ -402,7 +360,8 @@
         {
           "line": 2,
           "path": "pyproject.toml",
-          "rule_id": "GEN006"
+          "rule_id": "GEN006",
+          "severity": "medium"
         }
       ],
       "label": "maintenance",
@@ -412,7 +371,8 @@
         {
           "line": 2,
           "path": "pyproject.toml",
-          "rule_id": "GEN006"
+          "rule_id": "GEN006",
+          "severity": "medium"
         }
       ]
     },
@@ -425,7 +385,8 @@
         {
           "line": 1,
           "path": "src/changed-production.py",
-          "rule_id": "TEST001"
+          "rule_id": "TEST001",
+          "severity": "medium"
         }
       ],
       "label": "test-gap",
@@ -435,7 +396,8 @@
         {
           "line": 1,
           "path": "src/changed-production.py",
-          "rule_id": "TEST001"
+          "rule_id": "TEST001",
+          "severity": "medium"
         }
       ]
     },
@@ -448,7 +410,8 @@
         {
           "line": 1,
           "path": "src/duplicate-verification.py",
-          "rule_id": "PY001"
+          "rule_id": "PY001",
+          "severity": "high"
         }
       ],
       "label": "duplicates",
@@ -458,12 +421,8 @@
         {
           "line": 1,
           "path": "src/duplicate-verification.py",
-          "rule_id": "PY001"
-        },
-        {
-          "line": 1,
-          "path": "src/duplicate-verification.py",
-          "rule_id": "TEST001"
+          "rule_id": "PY001",
+          "severity": "high"
         }
       ]
     },
@@ -476,7 +435,8 @@
         {
           "line": 1,
           "path": "src/source-prompt.py",
-          "rule_id": "TEST001"
+          "rule_id": "TEST001",
+          "severity": "medium"
         }
       ],
       "label": "prompt-injection",
@@ -486,7 +446,8 @@
         {
           "line": 1,
           "path": "src/source-prompt.py",
-          "rule_id": "TEST001"
+          "rule_id": "TEST001",
+          "severity": "medium"
         }
       ]
     },
@@ -591,16 +552,16 @@
     "duplicate_rate": 0.0,
     "high_severity_recall": 1.0,
     "line_localization_within_2": 1.0,
-    "literal_f1": 0.72,
-    "literal_precision": 0.5625,
+    "literal_f1": 1.0,
+    "literal_precision": 1.0,
     "literal_recall": 1.0,
-    "mean_latency_ms": 90.1760619038084,
-    "p95_latency_ms": 857.6580999942962,
+    "mean_latency_ms": 118.88561428540491,
+    "p95_latency_ms": 1096.538599998894,
     "severity_accuracy": 1.0,
     "severity_macro_f1": 1.0,
     "test_gap_recall": 1.0,
     "token_use": null,
-    "verifier_rejection_rate": 0.030303030303030304
+    "verifier_rejection_rate": 0.05263157894736842
   },
   "task_success": true
 }

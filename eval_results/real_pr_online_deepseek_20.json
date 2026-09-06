@@ -1,0 +1,133 @@
+{
+  "schema_version": 1,
+  "evaluated_at": "2026-08-21",
+  "model_configuration": {
+    "provider": "DeepSeek OpenAI-compatible API",
+    "requested_model": "deepseek-chat",
+    "returned_model": "deepseek-v4-flash",
+    "cost_cny": null,
+    "cost_note": "TODO: no versioned price was available for the returned model identifier; token telemetry is preserved without inventing a price."
+  },
+  "sample": {
+    "pull_requests": 20,
+    "languages": {
+      "python": 5,
+      "typescript": 13,
+      "javascript": 2
+    },
+    "selection": "Open PRs with changes requested, 1-5 changed files, 5-250 changed lines, at least one current line-level review comment, and no more than two PRs per repository.",
+    "limitations": [
+      "Single-date convenience sample, not a random or representative population of production PRs.",
+      "Review comments are incomplete weak labels and 19 of 33 labels were created by bots.",
+      "Manual finding adjudication was performed by one evaluator from saved patches and PR context, without maintainer acceptance labels."
+    ]
+  },
+  "final_runs": [
+    {"run_id": 11, "pr": "Maijied/Cursor-Curse-Monitor-by-Lorapok#31", "latency_ms": 67214.590, "prompt_tokens": 3095, "completion_tokens": 10172, "llm_findings": 4, "all_findings": 4},
+    {"run_id": 12, "pr": "NVIDIA/NemoClaw#9860", "latency_ms": 57949.005, "prompt_tokens": 1361, "completion_tokens": 7529, "llm_findings": 0, "all_findings": 1},
+    {"run_id": 13, "pr": "Comfy-Org/ComfyUI_frontend#15548", "latency_ms": 33721.134, "prompt_tokens": 2191, "completion_tokens": 4595, "llm_findings": 3, "all_findings": 4},
+    {"run_id": 14, "pr": "riseproject-dev/python-wheels#299", "latency_ms": 165699.121, "prompt_tokens": 6444, "completion_tokens": 20381, "llm_findings": 4, "all_findings": 6},
+    {"run_id": 15, "pr": "Comfy-Org/ComfyUI#15783", "latency_ms": 321548.106, "prompt_tokens": 3927, "completion_tokens": 39969, "llm_findings": 2, "all_findings": 4},
+    {"run_id": 16, "pr": "pytorch/pytorch#194346", "latency_ms": 180247.088, "prompt_tokens": 14006, "completion_tokens": 23188, "llm_findings": 1, "all_findings": 2},
+    {"run_id": 17, "pr": "yohi/octg#50", "latency_ms": 168253.619, "prompt_tokens": 21594, "completion_tokens": 22128, "llm_findings": 1, "all_findings": 3},
+    {"run_id": 18, "pr": "zhu1090093659/dsh-web-ui#883", "latency_ms": 79786.595, "prompt_tokens": 2456, "completion_tokens": 11740, "llm_findings": 3, "all_findings": 5},
+    {"run_id": 19, "pr": "Immersion-Facilitee/immersion-facile#5566", "latency_ms": 71026.972, "prompt_tokens": 3178, "completion_tokens": 9875, "llm_findings": 1, "all_findings": 3},
+    {"run_id": 20, "pr": "Comfy-Org/ComfyUI_frontend#15547", "latency_ms": 108614.981, "prompt_tokens": 2229, "completion_tokens": 13849, "llm_findings": 0, "all_findings": 3},
+    {"run_id": 21, "pr": "ChiR24/Unreal_mcp#601", "latency_ms": 119742.933, "prompt_tokens": 2088, "completion_tokens": 14643, "llm_findings": 2, "all_findings": 3},
+    {"run_id": 22, "pr": "scarletkc/vexor#62", "latency_ms": 156189.904, "prompt_tokens": 2129, "completion_tokens": 20643, "llm_findings": 1, "all_findings": 1},
+    {"run_id": 31, "pr": "momentum-design/momentum-design#2031", "latency_ms": 135821.241, "prompt_tokens": 9700, "completion_tokens": 17033, "llm_findings": 1, "all_findings": 7},
+    {"run_id": 24, "pr": "genzouw/toique#703", "latency_ms": 108946.663, "prompt_tokens": 23733, "completion_tokens": 12804, "llm_findings": 2, "all_findings": 3},
+    {"run_id": 25, "pr": "netascode/nac-collector#294", "latency_ms": 113279.952, "prompt_tokens": 3885, "completion_tokens": 15218, "llm_findings": 3, "all_findings": 5},
+    {"run_id": 26, "pr": "divinevideo/divine-web#653", "latency_ms": 242012.801, "prompt_tokens": 4100, "completion_tokens": 29021, "llm_findings": 0, "all_findings": 2, "note": "One raw model finding was rejected because its location could not be validated."},
+    {"run_id": 32, "pr": "handsontable/handsontable#13207", "latency_ms": 4570.182, "prompt_tokens": 494, "completion_tokens": 364, "llm_findings": 0, "all_findings": 0},
+    {"run_id": 28, "pr": "anyulled/devbcn-nextjs#384", "latency_ms": 43807.304, "prompt_tokens": 1166, "completion_tokens": 5508, "llm_findings": 1, "all_findings": 2},
+    {"run_id": 29, "pr": "spencerbeggs/effected#448", "latency_ms": 136474.210, "prompt_tokens": 2649, "completion_tokens": 16786, "llm_findings": 1, "all_findings": 2},
+    {"run_id": 30, "pr": "OpenTubeX/OpenTubeX#884", "latency_ms": 273116.397, "prompt_tokens": 6685, "completion_tokens": 37235, "llm_findings": 1, "all_findings": 5}
+  ],
+  "manual_adjudication": {
+    "policy": {
+      "tp": "A concrete defect or material test gap supported by the saved patch and PR context.",
+      "duplicate_tp": "Correct observation, but redundant with an already-counted root cause; penalized in strict useful precision.",
+      "fp": "Incorrect causal claim, intended behavior, unsupported speculation, or hardening preference without a concrete defect."
+    },
+    "counts": {"tp": 13, "duplicate_tp": 4, "fp": 14},
+    "items": [
+      {"run_id": 11, "path": "website/index.html", "line": 46, "verdict": "tp", "reason": "The new download URL conflicts with the same change's candidate/unpublished release state."},
+      {"run_id": 11, "path": "website/seo.json", "line": 85, "verdict": "duplicate_tp", "reason": "Same unpublished-release download root cause as the first finding."},
+      {"run_id": 11, "path": "website/site-data.json", "line": 89, "verdict": "duplicate_tp", "reason": "Same unpublished-release download root cause as the first finding."},
+      {"run_id": 11, "path": "website/site-data.json", "line": 83, "verdict": "duplicate_tp", "reason": "Same release-state inconsistency, reported at another manifestation."},
+      {"run_id": 13, "path": "src/lib/litegraph/src/LGraph.roundTrip.test.ts", "line": 61, "verdict": "tp", "reason": "Node IDs alone cannot prove node properties survived serialization."},
+      {"run_id": 13, "path": "src/lib/litegraph/src/LGraph.roundTrip.test.ts", "line": 67, "verdict": "tp", "reason": "Link counts cannot detect rewired or replaced links."},
+      {"run_id": 13, "path": "src/lib/litegraph/src/LGraph.roundTrip.test.ts", "line": 77, "verdict": "tp", "reason": "Group counts cannot detect replaced groups or lost group properties."},
+      {"run_id": 14, "path": ".github/workflows/build-litellm.yml", "line": 178, "verdict": "fp", "reason": "The shared publish action is documented to dry-run for PR branches; the prediction assumed an actual publish."},
+      {"run_id": 14, "path": ".github/workflows/build-litellm.yml", "line": 132, "verdict": "fp", "reason": "Pinning the official rustup bootstrap is a hardening preference here, not a demonstrated regression."},
+      {"run_id": 14, "path": ".github/workflows/build-litellm.yml", "line": 124, "verdict": "tp", "reason": "A cp310-abi3 artifact advertised for 3.10-3.14 is not smoke-tested on 3.10 or 3.11."},
+      {"run_id": 14, "path": ".github/workflows/build-litellm.yml", "line": 188, "verdict": "tp", "reason": "A mutable action branch receives publish credentials and can change without review."},
+      {"run_id": 15, "path": "folder_paths.py", "line": 430, "verdict": "fp", "reason": "Suppressing repeated real directories is the stated design; the prediction treats intentional deduplication as a regression."},
+      {"run_id": 15, "path": "tests-unit/comfy_test/folder_path_test.py", "line": 149, "verdict": "fp", "reason": "The proposed two-alias behavior contradicts the PR's one-real-directory-once contract."},
+      {"run_id": 16, "path": "test/test_nn.py", "line": 7075, "verdict": "fp", "reason": "Hardware filtering matches inherited class metadata; ACCELERATOR filtering does not silently remove the generated CPU variants as claimed."},
+      {"run_id": 17, "path": "README.md", "line": 171, "verdict": "fp", "reason": "The BYOK design intentionally authenticates at Cloudflare and forbids a client Authorization key; the prediction did not establish that this provider runtime requires one."},
+      {"run_id": 18, "path": "packages/dsh-git-graph/src/client/chips/BranchPopover.tsx", "line": 125, "verdict": "tp", "reason": "Row-level mouseleave resets dwell during row-to-row movement, contrary to the immediate-switch comment."},
+      {"run_id": 18, "path": "packages/dsh-git-graph/src/client/chips/BranchPopover.tsx", "line": 114, "verdict": "fp", "reason": "The short timer cleanup is good hygiene, but the claimed warning/material leak was not demonstrated."},
+      {"run_id": 18, "path": "packages/dsh-git-graph/src/client/chips/context.module.css", "line": 741, "verdict": "tp", "reason": "DOM-child selectors do not follow the visible top rows after scrolling, allowing clipping."},
+      {"run_id": 19, "path": "back/src/domains/convention/adapters/PgConventionTemplateQueries.integration.test.ts", "line": 90, "verdict": "tp", "reason": "The unawaited upsert races the following query and can hide insert failures."},
+      {"run_id": 21, "path": "plugins/McpAutomationBridge/Source/McpAutomationBridge/Private/Domains/ControlActor/McpAutomationBridge_ControlActorQuery.cpp", "line": 42, "verdict": "fp", "reason": "The endpoint accepts an actor path ending in the actor leaf; component/subobject paths were outside the stated contract."},
+      {"run_id": 21, "path": "plugins/McpAutomationBridge/Source/McpAutomationBridge/Private/Domains/ControlActor/McpAutomationBridge_ControlActorQuery.cpp", "line": 47, "verdict": "fp", "reason": "The slash check is intentionally defensive after rightmost extraction, not evidence of a functional defect."},
+      {"run_id": 22, "path": "tests/unit/test_cli_helpers.py", "line": 217, "verdict": "fp", "reason": "cli.run calls the patched helper with args and config_path only; it does not pass is_tty as the prediction claimed."},
+      {"run_id": 31, "path": "packages/components/src/components/button/button.styles.ts", "line": 48, "verdict": "fp", "reason": "The overlay variant is deliberately excluded and has no active token contract; a missing selected state was not established."},
+      {"run_id": 24, "path": ".github/workflows/pr-secret-review.yml", "line": 18, "verdict": "tp", "reason": "The same-repository condition skips fork PRs despite the stated external-PR protection goal."},
+      {"run_id": 24, "path": "docs/security/leak-prevention.md", "line": 19, "verdict": "duplicate_tp", "reason": "Documentation repeats the same fork-PR coverage root cause."},
+      {"run_id": 25, "path": "nac_collector/controller/catalystcenter.py", "line": 264, "verdict": "fp", "reason": "The current endpoint is the detail endpoint and is exactly where summary_type is defined, so the lookup succeeds."},
+      {"run_id": 25, "path": "nac_collector/controller/catalystcenter.py", "line": 272, "verdict": "fp", "reason": "A null instances value was speculative and not supported by the API contract or observed data."},
+      {"run_id": 25, "path": "nac_collector/resources/endpoint_overrides/catalystcenter.yaml", "line": 100, "verdict": "fp", "reason": "The override is generator input and the endpoints file is generated output; they are not two runtime fetch definitions."},
+      {"run_id": 28, "path": "hooks/useTalks.ts", "line": 156, "verdict": "tp", "reason": "Pushing before the limit check changes the previous limit <= 0 behavior."},
+      {"run_id": 29, "path": "packages/workspaces/__test__/enumerate.test.ts", "line": 45, "verdict": "tp", "reason": "The test proves overlap but not the promised upper bound of ten."},
+      {"run_id": 30, "path": "e2e/tests/offline/history.spec.mjs", "line": 291, "verdict": "tp", "reason": "The test named for every batch stops at 200 of 220 results and never verifies the final page."}
+    ]
+  },
+  "metrics": {
+    "strict_useful_precision": {"numerator": 13, "denominator": 31, "value": 0.419355, "wilson_95": [0.264155, 0.592337]},
+    "raw_correctness_precision": {"numerator": 17, "denominator": 31, "value": 0.548387, "wilson_95": [0.377722, 0.708383]},
+    "root_cause_precision_after_dedup": {"numerator": 13, "denominator": 27, "value": 0.481481},
+    "semantic_duplicate_rate": {"numerator": 4, "denominator": 31, "value": 0.129032},
+    "semantic_review_comment_recall": {"numerator": 7, "denominator": 33, "value": 0.212121, "wilson_95": [0.106760, 0.377516]},
+    "semantic_human_comment_recall": {"numerator": 0, "denominator": 14, "value": 0.0},
+    "full_defect_recall": null,
+    "full_defect_recall_note": "Undefined because review comments do not enumerate every defect in each PR.",
+    "position_proxy_llm_precision": {"numerator": 8, "denominator": 31, "value": 0.258065},
+    "position_proxy_all_agent_precision": {"numerator": 9, "denominator": 65, "value": 0.138462},
+    "position_proxy_comment_recall": {"numerator": 10, "denominator": 33, "value": 0.303030},
+    "position_proxy_human_comment_recall": {"numerator": 3, "denominator": 14, "value": 0.214286},
+    "semantic_localization_within_2": {"numerator": 7, "denominator": 7, "value": 1.0, "note": "Conditional on the seven semantically matched comments; not a whole-sample localization claim."},
+    "telemetry": {
+      "prompt_tokens": 117110,
+      "completion_tokens": 332681,
+      "total_tokens": 449791,
+      "mean_tokens_per_pr": 22489.55,
+      "mean_latency_ms": 129401.140,
+      "median_latency_ms": 116511.442,
+      "p95_latency_ms_nearest_rank": 273116.397,
+      "min_latency_ms": 4570.182,
+      "max_latency_ms": 321548.106,
+      "llm_findings": 31,
+      "all_agent_findings": 65,
+      "raw_model_findings": 32,
+      "accepted_model_candidates": 31
+    },
+    "reliability": {
+      "successful_final_prs": 20,
+      "end_to_end_attempts": 22,
+      "end_to_end_first_attempt_success_rate": 0.909091,
+      "prs_retried": 2,
+      "pr_retry_rate": 0.1,
+      "deepseek_attempts": 21,
+      "deepseek_success_rate": 0.952381,
+      "deepseek_invalid_response_rate": 0.047619,
+      "github_request_failure_rate_per_end_to_end_attempt": 0.045455,
+      "notes": [
+        "Run 23 returned an invalid DeepSeek response and succeeded as run 31 on retry.",
+        "Run 27 failed during GitHub collection before a model call and succeeded as run 32 on retry."
+      ]
+    }
+  }
+}

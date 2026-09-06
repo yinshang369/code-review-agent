@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { reviewApi } from './api-client'
 
 import {
   filterFindings,
@@ -6,6 +7,7 @@ import {
   normalizeFocus,
   parseSseChunks,
   summarizeFindings,
+  buildReviewRequest,
   type Finding,
 } from './review-utils'
 
@@ -83,5 +85,31 @@ describe('createSseChunkParser', () => {
       { event: 'progress', data: { sequence: 1 } },
     ])
     expect(parser.push('')).toEqual([])
+  })
+})
+
+describe('reviewApi.runEvaluation', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('loads labeled evaluation output from the dedicated endpoint', async () => {
+    const report = { case_count: 21, labels: ['python-security'], cases: [], metrics: { literal_precision: 0.8 }, task_success: false }
+    const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify(report), { status: 200 }))
+    vi.stubGlobal('fetch', fetch)
+
+    await expect(reviewApi.runEvaluation()).resolves.toEqual(report)
+    expect(fetch).toHaveBeenCalledWith('/evaluations', expect.objectContaining({ method: 'POST' }))
+  })
+})
+
+describe('buildReviewRequest', () => {
+  it('omits refs for a local working-tree review', () => {
+    expect(buildReviewRequest({ sourceKind: 'local', value: 'E:/repo', mode: 'changeset', uncommitted: true, baseRef: 'main', headRef: 'HEAD', focusCategories: ['security'] })).toEqual({
+      source: { kind: 'local', path: 'E:/repo' }, mode: 'changeset', uncommitted: true, focus_categories: ['security'],
+    })
+  })
+
+  it('requires both refs for local history and changeset for GitHub', () => {
+    expect(() => buildReviewRequest({ sourceKind: 'local', value: 'E:/repo', mode: 'changeset', uncommitted: false, baseRef: 'main', headRef: '', focusCategories: [] })).toThrow(/Base and head/)
+    expect(() => buildReviewRequest({ sourceKind: 'github', value: 'https://github.com/a/b/pull/1', mode: 'combined', uncommitted: false, baseRef: '', headRef: '', focusCategories: [] })).toThrow(/changeset/)
   })
 })

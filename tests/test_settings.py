@@ -14,6 +14,15 @@ def test_environment_runtime_root_is_available_to_default_application(monkeypatc
     assert settings.runtime_root == Path("custom-runtime")
 
 
+def test_environment_configures_online_reviewer_timeout(monkeypatch):
+    """A fixed short timeout would silently discard slower structured model responses."""
+    monkeypatch.setenv("CODE_REVIEW_REVIEWER_TIMEOUT_SECONDS", "90")
+
+    settings = Settings.from_environment()
+
+    assert settings.reviewer_timeout_seconds == 90.0
+
+
 def test_health_reports_configured_instance_id(monkeypatch, tmp_path: Path):
     """A health response without this process's ID could let an old server impersonate a fresh start."""
     from fastapi.testclient import TestClient

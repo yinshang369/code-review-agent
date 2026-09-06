@@ -182,7 +182,7 @@ def test_sqlite_store_persists_review_records_without_secret_metadata(tmp_path):
 
     review = store.get_review(review_id)
 
-    assert review["metadata"] == {"branch": "feature"}
+    assert review["metadata"] == {"branch": "feature", "github_token": "[redacted]"}
     assert store.list_findings(review_id)[0]["rule_id"] == "PY001"
     assert store.count_records("evidence", review_id) == 1
     assert store.count_records("draft_comments", review_id) == 1

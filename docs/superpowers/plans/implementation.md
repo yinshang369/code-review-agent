@@ -1,5 +1,7 @@
 # Code Review Agent implementation
 
+English | [简体中文](implementation.zh-CN.md)
+
 ## Global Constraints
 
 - New standalone project at `E:\秋招\code-review-agent` on Python 3.12, FastAPI, LangGraph, SQLite, Vue 3 and TypeScript.

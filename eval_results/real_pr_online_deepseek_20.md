@@ -1,5 +1,7 @@
 # DeepSeek online review: 20-real-PR evaluation
 
+English | [简体中文](real_pr_online_deepseek_20.zh-CN.md)
+
 > Evaluated 2026-08-21. This is a convenience-sample engineering baseline, not a production KPI or independently labeled benchmark.
 
 ## Technical summary

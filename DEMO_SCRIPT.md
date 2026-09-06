@@ -1,5 +1,7 @@
 # Three-minute demo script
 
+English | [简体中文](DEMO_SCRIPT.zh-CN.md)
+
 ## 0:00–0:25 — Frame the product
 
 “This is a copy-only code-review agent. It can inspect a local Git change or a GitHub pull request, but it never executes reviewed code, changes files, posts comments, merges, or publishes. The output is an evidence-backed Markdown draft for a human.”

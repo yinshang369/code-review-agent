@@ -1,5 +1,7 @@
 # Architecture
 
+English | [简体中文](ARCHITECTURE.zh-CN.md)
+
 > Current status: the implementation and its security/resource regressions have fresh verification evidence in `TODO.md`.
 
 ## Outcome

@@ -1,5 +1,7 @@
 # Metrics
 
+English | [简体中文](METRICS.zh-CN.md)
+
 > Validation status: generated from the fixed synthetic suite in `eval_results/offline_baseline.json` on 2026-08-13. These values are not live-PR or production claims.
 
 ## Offline baseline

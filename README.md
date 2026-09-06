@@ -1,5 +1,7 @@
 # Code Review Agent
 
+English | [简体中文](README.zh-CN.md)
+
 An evidence-led, copy-only code-review workbench for bounded local Git changes and GitHub pull requests. It produces verified findings, Markdown draft comments, an auditable workflow trace, SQLite records, and review artifacts; it never executes reviewed code, modifies repositories, posts comments, or publishes a pull-request review.
 
 The checked-in offline baseline contains 21 synthetic rule and boundary cases. All cases pass; literal precision, recall, and F1 are 1.00 on that fixed set. See [METRICS.md](METRICS.md) and [`eval_results/offline_baseline.json`](eval_results/offline_baseline.json). These are synthetic fixture results, not claims about live GitHub PRs, online-model quality, or human adoption.
@@ -105,10 +107,10 @@ npm --prefix frontend run build
 npm --prefix frontend audit
 ```
 
-The latest Windows verification completed 128 Python tests with 1 POSIX-only skip, 9 frontend tests, the production build, and an npm high-severity audit with zero reported vulnerabilities. Start/stop smoke verification also checked backend health, frontend HTTP 200, process termination, and PID-file cleanup.
+The latest Windows verification completed 132 Python tests with 1 POSIX-only skip, 9 frontend tests, the production build, and an npm high-severity audit with zero reported vulnerabilities. Start/stop smoke verification also checked backend health, frontend HTTP 200, process termination, and PID-file cleanup.
 
-`offline_baseline.json` is a preserved fresh run for this revision; timing varies by machine. Ordinary reviews deliberately return `null` for precision/recall/F1, severity, localization and test-gap quality because they have no independent truth. The Evaluation tab explicitly runs `POST /evaluations`. Real GitHub PR precision/recall, online LLM quality, human acceptance, token use, and actual CNY cost are TODO because they have not been measured.
+`offline_baseline.json` is a preserved fresh run for this revision; timing varies by machine. Ordinary reviews deliberately return `null` for precision/recall/F1, severity, localization and test-gap quality because they have no independent truth. The Evaluation tab explicitly runs `POST /evaluations`. A 20-PR DeepSeek online convenience-sample evaluation is recorded in [`eval_results/real_pr_online_deepseek_20.md`](eval_results/real_pr_online_deepseek_20.md); it reports strict useful Precision 41.94%, semantic comment Recall 21.21%, 449,791 tokens, and P95 latency 273.12 s. Those are not production KPIs: representative labels, maintainer acceptance, and verified CNY pricing remain TODO.
 
 ## Project notes
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for system design, [INTERVIEW.md](INTERVIEW.md) for trade-offs, [DEMO_SCRIPT.md](DEMO_SCRIPT.md) for a three-minute walkthrough, and [RESUME.md](RESUME.md) for constrained, honest résumé bullets.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for system design, [INTERVIEW.md](INTERVIEW.md) for trade-offs, [DEMO_SCRIPT.md](DEMO_SCRIPT.md) for a three-minute walkthrough, and [RESUME.md](RESUME.md) for constrained, honest résumé bullets. Chinese translations are available as `*.zh-CN.md` beside each document.

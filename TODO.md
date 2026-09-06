@@ -1,6 +1,8 @@
 # Code Review Agent — Final verification record
 
-> Resumed and verified on 2026-08-13. The working tree remains uncommitted on `feature/code-review-agent`; do not confuse the evidence below with a committed release tag.
+English | [简体中文](TODO.zh-CN.md)
+
+> Resumed and verified on 2026-09-06. The implementation and online evaluation were committed as `13705b0` on `feature/code-review-agent`; the translation pass is a follow-up documentation change.
 
 ## Completed implementation
 

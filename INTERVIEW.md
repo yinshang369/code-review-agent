@@ -1,5 +1,7 @@
 # Interview discussion guide
 
+English | [简体中文](INTERVIEW.zh-CN.md)
+
 ## One-minute explanation
 
 I built a bounded code-review assistant with two source adapters: an allowlisted local-Git reader and a read-only GitHub PR reader. Both feed a visible LangGraph pipeline, but deterministic rules and an evidence verifier decide the final findings. The product presents traceable draft comments rather than publishing anything, which keeps a human reviewer in control.
@@ -15,7 +17,7 @@ I built a bounded code-review assistant with two source adapters: an allowlisted
 
 ## What the offline result means
 
-The fixed synthetic 21-case suite passes all cases, with 1.0 literal precision/recall/F1, 1.0 severity accuracy and ±2-line localization, and zero duplicate rate; see `METRICS.md`. It validates deterministic fixtures and boundary behavior, not production GitHub PR quality. Real PR precision/recall, online quality, human acceptance, token use, and CNY cost are TODO. Ordinary reviews show `null` quality fields because they have no independent labels.
+The fixed synthetic 21-case suite passes all cases, with 1.0 literal precision/recall/F1, 1.0 severity accuracy and ±2-line localization, and zero duplicate rate; see `METRICS.md`. It validates deterministic fixtures and boundary behavior, not production GitHub PR quality. The 20-PR DeepSeek online convenience sample reports strict useful Precision 41.94% and semantic comment Recall 21.21%, but it is not a production KPI; representative labels, maintainer acceptance, and verified CNY cost remain TODO. Ordinary reviews show `null` quality fields because they have no independent labels.
 
 ## Known limitations and next work
 

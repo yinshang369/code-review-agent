@@ -1,5 +1,7 @@
 # Final Fix Wave Implementation Plan
 
+English | [简体中文](2026-08-02-final-fix-wave.zh-CN.md)
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Close every Critical, Important, and Minor finding from the final review with observable regression tests, truthful metrics, bounded source collection, and synchronized evidence.

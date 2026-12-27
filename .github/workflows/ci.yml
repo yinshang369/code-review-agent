@@ -1,0 +1,146 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docs:
+    name: Docs checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check relative links, images and code fences
+        run: python scripts/check_docs.py
+      - name: Check bilingual structure
+        run: python scripts/check_bilingual.py --require-course
+
+  python:
+    name: Python ${{ matrix.python-version }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.12"]
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install build backend and project
+        run: |
+          python -m pip install --upgrade pip "hatchling>=1.25" editables
+          python -m pip install --no-build-isolation -e ".[dev]"
+      - name: Run tests
+        run: python -m pytest -q
+      - name: Run course lab tests
+        run: python -m pytest course/labs/02_agent_loop/test_agent_loop.py -q
+      - name: Run offline course labs
+        run: |
+          python course/labs/01_baseline/run.py
+          python course/labs/02_agent_loop/run_offline.py
+          python course/labs/05_verifier_probe/probe.py
+      - name: Compile Python sources
+        run: python -m compileall -q src tests
+      - name: Run offline evaluation
+        run: python -m code_review_agent evaluation --output runtime/offline_baseline.json
+      - name: Compare deterministic baseline fields
+        run: python scripts/compare_offline_baseline.py runtime/offline_baseline.json
+
+  frontend:
+    name: Frontend tests, build and audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend dependencies
+        run: npm --prefix frontend ci
+      - name: Run frontend tests
+        run: npm --prefix frontend test
+      - name: Build frontend
+        run: npm --prefix frontend run build
+      - name: Audit all dependencies
+        run: npm --prefix frontend audit --audit-level=high
+      - name: Audit production dependencies
+        run: npm --prefix frontend audit --omit=dev --audit-level=high
+
+  smoke-windows:
+    name: Windows start/stop smoke
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      CODE_REVIEW_ALLOWED_ROOTS: ${{ github.workspace }}\course
+      CODE_REVIEW_RUNTIME_ROOT: ${{ github.workspace }}\runtime\smoke
+      CODE_REVIEW_REVIEWER_MODE: offline
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip "hatchling>=1.25" editables
+          python -m pip install --no-build-isolation -e ".[dev]"
+      - name: Install frontend dependencies
+        run: npm --prefix frontend ci
+      - name: Start, verify and stop local servers
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $runtime = Join-Path $env:GITHUB_WORKSPACE 'runtime\smoke'
+          $pidFile = Join-Path $runtime 'processes.json'
+          if (Test-Path $pidFile) { Remove-Item $pidFile -Force }
+          try {
+            .\scripts\Start-CodeReviewAgent.ps1 -BackendPort 18080 -FrontendPort 15173
+            $backend = Invoke-WebRequest -Uri 'http://127.0.0.1:18080/health' -UseBasicParsing -TimeoutSec 5
+            $frontendHealth = Invoke-WebRequest -Uri 'http://127.0.0.1:15173/health' -UseBasicParsing -TimeoutSec 5
+            $frontendRoot = Invoke-WebRequest -Uri 'http://127.0.0.1:15173/' -UseBasicParsing -TimeoutSec 5
+            if ($backend.StatusCode -ne 200 -or $frontendHealth.StatusCode -ne 200 -or $frontendRoot.StatusCode -ne 200) {
+              throw 'Smoke HTTP status was not 200.'
+            }
+            $b = $backend.Content | ConvertFrom-Json
+            $f = $frontendHealth.Content | ConvertFrom-Json
+            if ($b.instance_id -ne $f.instance_id) { throw 'Backend and frontend instance IDs differ.' }
+            if (-not (Test-Path $pidFile)) { throw 'PID file was not written.' }
+            .\scripts\Stop-CodeReviewAgent.ps1
+            if (Test-Path $pidFile) { throw 'PID file was not removed.' }
+            $listeners = @(Get-NetTCPConnection -LocalPort 18080,15173 -State Listen -ErrorAction SilentlyContinue)
+            if ($listeners.Count -ne 0) { throw 'Smoke listeners remain after stop.' }
+            Write-Host 'Smoke passed: health 200, matching instance ID, PID cleanup, no listeners.'
+          } finally {
+            if (Test-Path $pidFile) {
+              try { .\scripts\Stop-CodeReviewAgent.ps1 } catch { Write-Warning $_.Exception.Message }
+            }
+          }

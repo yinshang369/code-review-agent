@@ -26,6 +26,10 @@ class ReviewRequestError(ValueError):
     """A source request is malformed or cannot be reviewed safely."""
 
 
+class ReviewerConfigurationError(ValueError):
+    """An explicit online reviewer mode is missing required server-side configuration."""
+
+
 _DEFAULT_FOCUS = tuple(item.value for item in ReviewFocus)
 _MAX_DIFF_PREVIEW_CHARS = 120_000
 
@@ -33,9 +37,19 @@ _MAX_DIFF_PREVIEW_CHARS = 120_000
 class ReviewService:
     """Runs reviews without executing source, using only provider-approved reads."""
 
-    def __init__(self, settings: Settings, *, runtime_root: Path | str = "runtime", github_transport: httpx.BaseTransport | None = None) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        runtime_root: Path | str = "runtime",
+        github_transport: httpx.BaseTransport | None = None,
+        reviewer: Any | None = None,
+    ) -> None:
         self.settings = settings
         self.runtime_root = Path(runtime_root)
+        self._github_transport = github_transport
+        selected_reviewer = reviewer if reviewer is not None else _build_reviewer(settings)
+        self.reviewer = selected_reviewer
         self.runtime_root.mkdir(parents=True, exist_ok=True)
         self.sanitizer = SecretSanitizer(
             tuple(secret for secret in (settings.github_token, settings.reviewer_api_key) if secret)
@@ -43,17 +57,7 @@ class ReviewService:
         self.store = ReviewStore(
             self.runtime_root / "reviews.sqlite", sanitizer=self.sanitizer
         )
-        self._github_transport = github_transport
-        supplement = (
-            OpenAICompatibleSupplement(
-                base_url=settings.reviewer_base_url,
-                api_key=settings.reviewer_api_key,
-                model=settings.reviewer_model,
-                timeout_seconds=settings.reviewer_timeout_seconds,
-            )
-            if settings.reviewer_base_url and settings.reviewer_api_key else None
-        )
-        self.graph = ReviewGraph(supplement)
+        self.graph = ReviewGraph(selected_reviewer)
 
     def create_review(
         self,
@@ -316,6 +320,27 @@ def _finding_dict(finding: Finding) -> dict[str, Any]:
         ],
         "patch_preview": finding.patch_preview,
     }
+
+
+def _build_reviewer(settings: Settings) -> Any | None:
+    """Build the optional online reviewer according to the explicit server-side mode."""
+    configured = bool(settings.reviewer_base_url and settings.reviewer_api_key)
+    if settings.reviewer_mode == "offline":
+        return None
+    if settings.reviewer_mode == "online" and not configured:
+        raise ReviewerConfigurationError(
+            "CODE_REVIEW_REVIEWER_MODE=online requires both "
+            "CODE_REVIEW_REVIEWER_BASE_URL and CODE_REVIEW_REVIEWER_API_KEY; "
+            "no reviewer was constructed and no provider call was made."
+        )
+    if not configured:
+        return None
+    return OpenAICompatibleSupplement(
+        base_url=settings.reviewer_base_url,
+        api_key=settings.reviewer_api_key,
+        model=settings.reviewer_model,
+        timeout_seconds=settings.reviewer_timeout_seconds,
+    )
 
 
 def _normalize_focus(values: tuple[ReviewFocus | str, ...]) -> tuple[str, ...]:

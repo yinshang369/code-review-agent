@@ -5,6 +5,9 @@ import os
 from pathlib import Path
 
 
+_REVIEWER_MODES = ("auto", "offline", "online")
+
+
 @dataclass(frozen=True, slots=True)
 class Settings:
     allowed_roots: tuple[Path, ...] = ()
@@ -15,6 +18,10 @@ class Settings:
     reviewer_api_key: str | None = None
     reviewer_model: str = "reviewer"
     reviewer_timeout_seconds: float = 90.0
+    reviewer_mode: str = "auto"
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "reviewer_mode", _normalize_reviewer_mode(self.reviewer_mode))
 
     @classmethod
     def from_environment(cls) -> "Settings":
@@ -34,7 +41,21 @@ class Settings:
             reviewer_timeout_seconds=_positive_timeout(
                 os.environ.get("CODE_REVIEW_REVIEWER_TIMEOUT_SECONDS")
             ),
+            reviewer_mode=_normalize_reviewer_mode(
+                os.environ.get("CODE_REVIEW_REVIEWER_MODE")
+            ),
         )
+
+
+def _normalize_reviewer_mode(value: str | None) -> str:
+    """Validate the explicit reviewer mode while keeping legacy 'auto' the default."""
+    mode = (value or "auto").strip().lower()
+    if mode not in _REVIEWER_MODES:
+        raise ValueError(
+            f"Invalid CODE_REVIEW_REVIEWER_MODE {value!r}; "
+            f"expected one of: {', '.join(_REVIEWER_MODES)}."
+        )
+    return mode
 
 
 def _positive_timeout(value: str | None) -> float:

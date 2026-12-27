@@ -32,6 +32,18 @@ if (-not (Test-Path -LiteralPath $pidFile -PathType Leaf)) {
 
 $processes = Get-Content -Raw -LiteralPath $pidFile | ConvertFrom-Json
 $canRemovePidFile = $true
+
+function Stop-ProcessTree([System.Diagnostics.Process]$Process) {
+    if ($env:OS -eq 'Windows_NT') {
+        & taskkill.exe /PID $Process.Id /T /F 2>$null | Out-Null
+        if ($LASTEXITCODE -ne 0 -and $null -ne (Get-Process -Id $Process.Id -ErrorAction SilentlyContinue)) {
+            Stop-Process -Id $Process.Id -ErrorAction Stop
+        }
+    } else {
+        Stop-Process -Id $Process.Id -ErrorAction Stop
+    }
+}
+
 foreach ($component in @('backend', 'frontend')) {
     $record = $processes.$component
     if ($null -eq $record) { Write-Warning "PID file is missing the $component record."; $canRemovePidFile = $false; continue }
@@ -46,7 +58,23 @@ foreach ($component in @('backend', 'frontend')) {
         $actualPath = [IO.Path]::GetFullPath($process.Path)
         $expectedPath = [IO.Path]::GetFullPath([string]$record.executable_path)
         $actualStart = $process.StartTime.ToUniversalTime()
-        $expectedStart = ([datetimeoffset]::Parse([string]$record.start_time_utc)).UtcDateTime
+        $expectedStartRaw = $record.start_time_utc
+        if ($expectedStartRaw -is [datetime]) {
+            # Windows PowerShell/ConvertFrom-Json can auto-convert ISO strings to
+            # DateTime. Preserve that value instead of round-tripping it through
+            # a culture-dependent string and accidentally shifting the timezone.
+            $expectedStart = if ($expectedStartRaw.Kind -eq [DateTimeKind]::Unspecified) {
+                [datetime]::SpecifyKind($expectedStartRaw, [DateTimeKind]::Utc)
+            } else {
+                $expectedStartRaw.ToUniversalTime()
+            }
+        } else {
+            $expectedStart = ([datetimeoffset]::Parse(
+                [string]$expectedStartRaw,
+                [Globalization.CultureInfo]::InvariantCulture,
+                [Globalization.DateTimeStyles]::RoundtripKind
+            )).UtcDateTime
+        }
     } catch {
         Write-Warning "Refusing to stop PID $($record.pid): process identity could not be read."
         $canRemovePidFile = $false
@@ -57,7 +85,7 @@ foreach ($component in @('backend', 'frontend')) {
         $canRemovePidFile = $false
         continue
     }
-    Stop-Process -Id $process.Id -ErrorAction Stop
+    Stop-ProcessTree $process
     $deadline = [datetime]::UtcNow.AddSeconds(5)
     while ($null -ne (Get-Process -Id $process.Id -ErrorAction SilentlyContinue) -and [datetime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
     if ($null -ne (Get-Process -Id $process.Id -ErrorAction SilentlyContinue)) { throw "PID $($process.Id) did not exit after the stop request." }

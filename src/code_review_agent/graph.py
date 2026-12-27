@@ -112,13 +112,24 @@ class ReviewGraph:
         online_metadata: dict[str, Any] | None = None
         if self._supplemental_reviewer is not None:
             # Online suggestions are candidates only; the deterministic verifier retains final authority.
-            online_result = self._supplemental_reviewer.review(state["snapshot"].files)
-            if hasattr(online_result, "findings"):
-                candidates += tuple(online_result.findings)
-                online_metadata = dict(online_result.metadata)
-            else:
-                # Preserve compatibility with simple injected reviewers used by integrations.
-                candidates += tuple(online_result)
+            try:
+                online_result = self._supplemental_reviewer.review(state["snapshot"].files)
+                if hasattr(online_result, "findings"):
+                    online_findings = tuple(online_result.findings)
+                    online_metadata = dict(online_result.metadata)
+                else:
+                    # Preserve compatibility with simple injected reviewers used by integrations.
+                    online_findings = tuple(online_result)
+                candidates += online_findings
+            except Exception:
+                # Never persist the raw exception text: provider errors can contain credentials.
+                # Deterministic candidates remain authoritative and continue to the verifier.
+                online_metadata = {
+                    "status": "failed",
+                    "error_type": "unexpected_exception",
+                    "response_findings": 0,
+                    "accepted_candidates": 0,
+                }
         self._emit(
             state,
             "context_collector",

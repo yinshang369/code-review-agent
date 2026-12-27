@@ -4,6 +4,8 @@
 
 > 验证状态：根据 2026-08-13 固定合成套件生成的 `eval_results/offline_baseline.json`。这些数值不是线上 PR 或生产指标。
 
+本文是[课程](course/README.zh-CN.md)的指标参考。当前验证状态和测试数归口 [证据登记表](docs/reference/evidence-register.zh-CN.md)；本文保留指标定义和三组评测样本。原始记录及其限制见 [eval_results/README.zh-CN.md](eval_results/README.zh-CN.md)。
+
 ## 离线基线
 
 `eval_results/offline_baseline.json` 在当前确定性评测套件上本地生成，包含 Python/TypeScript 规则、维护性、test-gap、重复 Finding 校验、Prompt Injection、路径穿越、GitHub 失败和 SSE 顺序等 21 个非执行合成用例。21 个用例全部通过（`case_pass_rate = 1.0`，`boundary_success_rate = 1.0`）。
@@ -43,7 +45,7 @@
 
 ## DeepSeek 20 个 PR 在线评测
 
-2026-08-21，在线 supplement 使用 DeepSeek OpenAI-compatible endpoint 审查了 20 个开放的 Python/TypeScript/JavaScript PR。请求模型为 `deepseek-chat`，API 返回模型为 `deepseek-v4-flash`。完整样本定义、运行映射、telemetry 和 31 条 Finding 的人工裁决保存在 [eval_results/real_pr_online_deepseek_20.json](eval_results/real_pr_online_deepseek_20.json)，面向读者的分析在 [eval_results/real_pr_online_deepseek_20.md](eval_results/real_pr_online_deepseek_20.md)。
+2026-08-21，在线 supplement 使用 DeepSeek OpenAI-compatible endpoint 审查了 20 个开放的 Python/TypeScript/JavaScript PR。请求模型为 `deepseek-chat`，API 返回模型为 `deepseek-v4-flash`。完整样本定义、运行映射、telemetry 和 31 条 Finding 的人工裁决保存在 [eval_results/real_pr_online_deepseek_20.json](eval_results/real_pr_online_deepseek_20.json)，面向读者的分析在 [eval_results/real_pr_online_deepseek_20.md](eval_results/real_pr_online_deepseek_20.md) 和 [中文分析](eval_results/real_pr_online_deepseek_20.zh-CN.md)。
 
 | 在线指标 | 结果 |
 | --- | ---: |

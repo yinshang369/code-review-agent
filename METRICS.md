@@ -4,6 +4,8 @@ English | [简体中文](METRICS.zh-CN.md)
 
 > Validation status: generated from the fixed synthetic suite in `eval_results/offline_baseline.json` on 2026-08-13. These values are not live-PR or production claims.
 
+This page is the measurement reference for the [course](course/README.md). Current verification status and test counts live in the [evidence register](docs/reference/evidence-register.md); this page keeps metric definitions and the three preserved evaluation samples. The raw records and their limits are indexed in [eval_results/README.md](eval_results/README.md).
+
 ## Offline baseline
 
 [`eval_results/offline_baseline.json`](eval_results/offline_baseline.json) was generated locally from the current deterministic evaluation suite. It has 21 synthetic, non-executing cases across Python/TypeScript rules, maintenance, test-gap, duplicate verification, prompt injection, path traversal, GitHub failure, and SSE ordering. All 21 passed (`case_pass_rate = 1.0`, `boundary_success_rate = 1.0`).

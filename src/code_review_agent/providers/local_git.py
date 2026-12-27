@@ -10,6 +10,8 @@ import shutil
 import signal
 import stat
 import subprocess
+from contextlib import contextmanager
+from contextvars import ContextVar
 from tempfile import TemporaryDirectory
 from threading import Event, Lock, Thread
 from time import monotonic, sleep
@@ -29,6 +31,9 @@ _GIT_READ_CHUNK_BYTES = 64 * 1024
 _PREFLIGHT_RECORDS = MAX_FILES + 1
 _SAFE_REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/@^-]*$")
 _COMPRESSED_SUFFIXES = (".zip", ".gz", ".bz2", ".xz", ".7z", ".rar", ".tar", ".tgz")
+_ACTIVE_INDEX: ContextVar[Path | None] = ContextVar(
+    "code_review_agent_active_index", default=None
+)
 
 
 class LocalRepositoryError(ValueError):
@@ -61,6 +66,19 @@ class LocalGitProvider:
         head_ref: str | None = None,
     ) -> RepositorySnapshot:
         repo = self._resolve_repository(repository)
+        with self._snapshot_index(repo):
+            return self._snapshot_repository(
+                repo, mode=mode, base_ref=base_ref, head_ref=head_ref
+            )
+
+    def _snapshot_repository(
+        self,
+        repo: Path,
+        *,
+        mode: ReviewMode,
+        base_ref: str | None,
+        head_ref: str | None,
+    ) -> RepositorySnapshot:
         if (base_ref is None) != (head_ref is None):
             raise LocalRepositoryError("base_ref and head_ref must be supplied together")
         if base_ref and head_ref:
@@ -96,6 +114,30 @@ class LocalGitProvider:
             head_ref=head_ref,
             skipped_files=tuple(skipped),
         )
+
+    @contextmanager
+    def _snapshot_index(self, repo: Path):
+        """Reuse one isolated index for a snapshot and refresh its stat cache."""
+        repository_index = repo / ".git" / "index"
+        if not repository_index.is_file():
+            yield
+            return
+        with TemporaryDirectory(prefix="code-review-agent-index-") as index_directory:
+            isolated_index = Path(index_directory) / "index"
+            shutil.copyfile(repository_index, isolated_index)
+            token = _ACTIVE_INDEX.set(isolated_index)
+            try:
+                # A copied index carries worktree stat data. Git may otherwise trust
+                # stale stat data for a same-size edit made within timestamp
+                # granularity. Refresh once, before any diff or status command.
+                # Exit code 1 means entries need updating (the expected state for a
+                # dirty worktree); the refresh still updates the copied index.
+                self._run(
+                    repo, "update-index", "--really-refresh", allow_failure=True
+                )
+                yield
+            finally:
+                _ACTIVE_INDEX.reset(token)
 
     def _resolve_repository(self, repository: Path | str) -> Path:
         candidate = Path(repository).expanduser().resolve()
@@ -174,6 +216,49 @@ class LocalGitProvider:
             raise LocalRepositoryError("Git arguments are not allowlisted")
         if max_output_bytes <= 0 or timeout_seconds < 0:
             raise LocalRepositoryError("invalid Git execution limit")
+        active_index = _ACTIVE_INDEX.get()
+        if active_index is not None:
+            return self._execute_git(
+                repo,
+                command,
+                tuple(arguments),
+                active_index,
+                text=text,
+                allow_failure=allow_failure,
+                max_output_bytes=max_output_bytes,
+                timeout_seconds=timeout_seconds,
+                max_stdout_nuls=max_stdout_nuls,
+            )
+        with TemporaryDirectory(prefix="code-review-agent-index-") as index_directory:
+            isolated_index = Path(index_directory) / "index"
+            repository_index = repo / ".git" / "index"
+            if repository_index.is_file():
+                shutil.copyfile(repository_index, isolated_index)
+            return self._execute_git(
+                repo,
+                command,
+                tuple(arguments),
+                isolated_index,
+                text=text,
+                allow_failure=allow_failure,
+                max_output_bytes=max_output_bytes,
+                timeout_seconds=timeout_seconds,
+                max_stdout_nuls=max_stdout_nuls,
+            )
+
+    def _execute_git(
+        self,
+        repo: Path,
+        command: str,
+        arguments: tuple[str, ...],
+        isolated_index: Path,
+        *,
+        text: bool,
+        allow_failure: bool,
+        max_output_bytes: int,
+        timeout_seconds: float,
+        max_stdout_nuls: int | None,
+    ) -> str | bytes:
         invocation = [
             str(self._git_executable),
             "-c",
@@ -187,34 +272,29 @@ class LocalGitProvider:
             command,
             *arguments,
         ]
-        with TemporaryDirectory(prefix="code-review-agent-index-") as index_directory:
-            isolated_index = Path(index_directory) / "index"
-            repository_index = repo / ".git" / "index"
-            if repository_index.is_file():
-                shutil.copyfile(repository_index, isolated_index)
-            environment = {
-                key: value
-                for key, value in os.environ.items()
-                if not key.upper().startswith("GIT_")
+        environment = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.upper().startswith("GIT_")
+        }
+        environment.update(
+            {
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_CONFIG_GLOBAL": "NUL" if os.name == "nt" else "/dev/null",
+                "GIT_INDEX_FILE": str(isolated_index),
+                "GIT_OPTIONAL_LOCKS": "0",
+                "GIT_TERMINAL_PROMPT": "0",
+                "GIT_NO_LAZY_FETCH": "1",
             }
-            environment.update(
-                {
-                    "GIT_CONFIG_NOSYSTEM": "1",
-                    "GIT_CONFIG_GLOBAL": "NUL" if os.name == "nt" else "/dev/null",
-                    "GIT_INDEX_FILE": str(isolated_index),
-                    "GIT_OPTIONAL_LOCKS": "0",
-                    "GIT_TERMINAL_PROMPT": "0",
-                    "GIT_NO_LAZY_FETCH": "1",
-                }
-            )
-            completed = _run_bounded_process(
-                invocation,
-                cwd=repo,
-                environment=environment,
-                max_output_bytes=max_output_bytes,
-                timeout_seconds=timeout_seconds,
-                max_stdout_nuls=max_stdout_nuls,
-            )
+        )
+        completed = _run_bounded_process(
+            invocation,
+            cwd=repo,
+            environment=environment,
+            max_output_bytes=max_output_bytes,
+            timeout_seconds=timeout_seconds,
+            max_stdout_nuls=max_stdout_nuls,
+        )
         if completed.returncode != 0 and not allow_failure:
             raise LocalRepositoryError(f"Git {command} failed")
         return completed.stdout.decode("utf-8", errors="replace") if text or command != "show" else completed.stdout
@@ -811,6 +891,8 @@ def _git_arguments_are_allowlisted(command: str, arguments: tuple[str, ...]) -> 
             and arguments[:3] == ("-r", "-z", "--name-only")
             and _is_safe_ref(arguments[3])
         )
+    if command == "update-index":
+        return arguments == ("--really-refresh",)
     if command == "rev-parse":
         return (
             len(arguments) == 2

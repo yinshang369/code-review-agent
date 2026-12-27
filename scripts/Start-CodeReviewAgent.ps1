@@ -55,7 +55,14 @@ function Stop-FreshProcess([System.Diagnostics.Process]$Process) {
     if ($null -eq $Process) { return }
     $current = Get-Process -Id $Process.Id -ErrorAction SilentlyContinue
     if ($null -ne $current) {
-        Stop-Process -Id $Process.Id -ErrorAction SilentlyContinue
+        if ($env:OS -eq 'Windows_NT') {
+            & taskkill.exe /PID $Process.Id /T /F 2>$null | Out-Null
+            if ($LASTEXITCODE -ne 0 -and $null -ne (Get-Process -Id $Process.Id -ErrorAction SilentlyContinue)) {
+                Stop-Process -Id $Process.Id -ErrorAction SilentlyContinue
+            }
+        } else {
+            Stop-Process -Id $Process.Id -ErrorAction SilentlyContinue
+        }
         $deadline = [datetime]::UtcNow.AddSeconds(5)
         while ($null -ne (Get-Process -Id $Process.Id -ErrorAction SilentlyContinue) -and [datetime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
     }

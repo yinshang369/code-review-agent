@@ -647,6 +647,24 @@ def test_combined_maintenance_excludes_changed_paths_before_its_budget(
     assert {f"z{index:03}.py" for index in range(38)} <= paths
 
 
+def test_snapshot_refreshes_isolated_index_before_collection(
+    local_repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A copied index must be refreshed before Git trusts its stat cache."""
+    provider = _provider(local_repository)
+    real_run = provider._run
+    commands: list[tuple[str, ...]] = []
+
+    def record(repo: Path, command: str, *arguments: str, **kwargs):
+        commands.append((command, *arguments))
+        return real_run(repo, command, *arguments, **kwargs)
+
+    monkeypatch.setattr(provider, "_run", record)
+    provider.snapshot(local_repository, mode=ReviewMode.CHANGESET)
+
+    assert ("update-index", "--really-refresh") in commands
+
+
 def test_combined_maintenance_does_not_revisit_skipped_changed_paths(
     local_repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

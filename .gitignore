@@ -14,6 +14,11 @@ frontend/.npm-cache/
 frontend/dist/
 frontend/*.tsbuildinfo
 .superpowers/
-task-3-report.md
-task-4-report.md
-task-5-report.md
+
+# Local test and install scratch artifacts (never evidence; do not commit)
+/pytest-of-*/
+/code-review-agent-index-*/
+/code-review-agent-empty-hooks-*/
+/pip-*/
+/tmp*/
+/tmp????????
